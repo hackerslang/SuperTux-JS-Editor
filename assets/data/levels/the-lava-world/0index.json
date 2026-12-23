@@ -1,0 +1,6 @@
+{
+  "key": "the-lava-world",
+  "title": "The Lava World",
+  "slopes": [ "snow" ],
+  "sectors": [ "sector1", "hell-sector" ]
+}
