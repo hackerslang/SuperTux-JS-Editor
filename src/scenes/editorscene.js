@@ -8,7 +8,6 @@ import { Level } from '../object/level/level.js';
 import { SectorParser } from '../object/level/sector_parser.js';
 import { EditorToolboxWidget } from './editor/toolbox_widget.js';
 import { EditorGroupMenu } from './editor/group_menu.js';
-import { objectPreviews } from './editor/object_groups.js';
 import { EditorLayersWidget } from './editor/layers_widget.js';
 import { EditorOverlayWidget } from './editor/overlay_widget.js';
 import { EditorToolbarWidget } from './editor/toolbar_widget.js';
@@ -121,9 +120,7 @@ export class EditorScene extends Phaser.Scene {
 
   preload() {
     this.load.text('editor:object-info', './assets/images/editor/objects.stoi');
-    for (const [id, path] of Object.entries(objectPreviews)) {
-      this.load.image(`editor-object:${id}`, path);
-    }
+    this.load.text('editor:tile-info', './assets/images/tiles.strf');
     for (const name of [
       'undo', 'redo', 'grid_button', 'play_button', 'save', 'toggle_tile_object_mode',
       'arrow', 'rubber', 'select-mode0', 'select-mode1', 'select-mode2', 'select-mode3',
@@ -256,7 +253,10 @@ export class EditorScene extends Phaser.Scene {
     const px = (layer.x ?? 0) + x * 32;
     const py = (layer.y ?? 0) + y * 32;
     let sprite;
-    if (tile) sprite = this.add.image(px, py, tile.key, tile.frame).setOrigin(0);
+    if (tile?.key && this.textures.exists(tile.key)) {
+      this.toolboxWidget.prepareTileFrames([tile]);
+      sprite = this.add.image(px, py, tile.key, tile.frame).setOrigin(0);
+    }
     else if (value !== 0) {
       sprite = this.add.text(px, py, String(value).slice(0, 4), {
         fontFamily: 'Arial', fontSize: '11px', color: '#ffffff', backgroundColor: '#59436b'
@@ -571,7 +571,7 @@ export class EditorScene extends Phaser.Scene {
     this.level = new Level({ scene: this });
     this.level.name = "";
     this.level.license = this.LEVEL_DEFAULT_LICENSE;
-    this.level.tileset = "./assets/tilemaps/snow.json";
+    this.level.tileset = "./assets/images/tiles.strf";
 
     this.sector = SectorParser.fromNothing(this.level, this.DEFAULT_SECTOR_NAME);
     this.defaultSector = this.sector;
@@ -609,6 +609,7 @@ export class EditorScene extends Phaser.Scene {
     try {
       const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
       const level = new Level({ scene: this });
+      level.tileset = typeof data.tileset === 'string' ? data.tileset : null;
       const sector = SectorParser.fromData(data, level);
       const checkTilesets = tilesets => {
         if (tilesets !== undefined && (!Array.isArray(tilesets) || tilesets.some(tileset =>
@@ -670,7 +671,10 @@ export class EditorScene extends Phaser.Scene {
     try {
       this.overlayWidget?.onPointerUp();
       const data = this.sector.getData();
-      const output = data.data === undefined ? data : { ...data, data: data.tilemaps[0].data };
+      const output = {
+        ...(data.data === undefined ? data : { ...data, data: data.tilemaps[0].data }),
+        ...(this.level?.tileset ? { tileset: this.level.tileset } : {})
+      };
       const blob = new Blob([JSON.stringify(output, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');

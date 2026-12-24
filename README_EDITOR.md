@@ -138,13 +138,14 @@ tilemap, and scroll over the bar to reach more layers. Delete removes a
 selected tilemap (but not the last one). The selected tilemap is available
 through `layersWidget.getSelectedTilemap()`. Layer visibility and object-layer
 menus are not implemented yet.
-The right-hand toolbox displays the selected layer's tilesets (or the
-sector's tilesets when the layer does not define its own). Click or drag over the palette
-to select a rectangular group of tile IDs; scroll the wheel or drag the
-scrollbar to see more, and use the
-arrows or wheel over the group name to switch tilesets. The selection is
+The right-hand toolbox displays the SuperTux tile groups from
+`assets/images/tiles.strf` for new sectors, or the selected layer's tilesets
+(the sector's tilesets when the layer does not define its own) for legacy
+sectors. Click or drag over the palette to select a rectangular group of tile
+IDs; scroll the wheel or drag the scrollbar to see more, and use the arrows or
+wheel over the group name to switch groups. The selection is
 available via `toolboxWidget.getTiles()`, `selectionWidth`, and
-`selectionHeight`. New sectors include a snow tileset for the palette.
+`selectionHeight`. The selected tileset path is saved with the sector.
 Click **Tiles** or **Objects** at the top right to open a centered group
 selector; choose a group, or dismiss it with Cancel or Escape. The arrow
 keys, Enter, and mouse wheel also work in the selector. The object groups

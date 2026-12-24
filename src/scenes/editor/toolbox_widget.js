@@ -1,4 +1,5 @@
 import { parseObjectGroups } from './object_groups.js';
+import { parseTileGroups } from './tile_groups.js';
 
 /**
  * Phaser tile palette based on SuperTux's EditorToolboxWidget and tilebox.
@@ -16,6 +17,7 @@ export class EditorToolboxWidget {
     this.selectMode = 'DRAW';
     this.moveMode = 'MOVE';
     this.groups = [];
+    this.tileGroups = [];
     this.objectGroups = [];
     this.scrollRow = 0;
     this.dragStart = null;
@@ -24,6 +26,8 @@ export class EditorToolboxWidget {
     this.selectionEnd = null;
     this.hovered = -1;
     this.revision = 0;
+    this.pendingObjectPreviews = new Set();
+    this.pendingTileTextures = new Set();
     this.panelWidth = 128;
     this.top = 0;
     this.paletteTop = 96;
@@ -39,6 +43,12 @@ export class EditorToolboxWidget {
     } catch (error) {
       console.error('Unable to load editor object groups:', error);
       this.objectStatus = 'Object catalog unavailable';
+    }
+    try {
+      this.tileGroups = parseTileGroups(scene.cache.text.get('editor:tile-info'));
+    } catch (error) {
+      console.error('Unable to load editor tile groups:', error);
+      this.tileStatus = 'Tile catalog unavailable';
     }
     this.graphics = scene.add.graphics();
     this.container = scene.add.container(0, 0, [this.graphics]);
@@ -58,7 +68,8 @@ export class EditorToolboxWidget {
       ...tilesets,
       ...(scene.sector?.getTileMaps?.() || []).flatMap(tilemap => tilemap.tilesets || [])
     ];
-    const signature = JSON.stringify([tilesets, allTilesets]);
+    this.catalogMode = scene.level?.tileset?.endsWith('tiles.strf') === true;
+    const signature = JSON.stringify([tilesets, allTilesets, this.catalogMode]);
     if (this.sector === scene.sector && this.tilesetSignature === signature) return;
     this.sector = scene.sector;
     this.tilesetSignature = signature;
@@ -74,6 +85,14 @@ export class EditorToolboxWidget {
     this.selectedTiles = [0];
     this.selectionWidth = 1;
     this.selectionHeight = 1;
+    if (this.catalogMode) {
+      this.groups = this.tileGroups;
+      this.status = this.groups.length ? '' : (this.tileStatus || 'No tile groups');
+      this.loadTileGroupTextures(this.groups[this.selectedTileGroup]);
+      this.draw();
+      scene.renderTilemaps?.();
+      return;
+    }
     if (!tilesets.length) {
       this.status = 'No tilesets';
       this.draw();
@@ -118,6 +137,7 @@ export class EditorToolboxWidget {
   }
 
   createGroups(tilesets) {
+    if (this.catalogMode) return { groups: this.tileGroups, failed: false };
     const scene = this.editorScene;
     let failed = false;
     const groups = [];
@@ -237,9 +257,10 @@ export class EditorToolboxWidget {
           this.graphics.fillStyle(selected ? 0x3366ff : 0xffffff, selected ? 0.6 : 0.4);
           this.graphics.fillRect(px, py, 32, 32);
         }
-        if (tile.key) {
+        if (tile.key && scene.textures.exists(tile.key)) {
+          this.prepareTileFrames([tile]);
           const item = scene.add.image(px, py, tile.key, tile.frame).setOrigin(0);
-          if (this.inputType === 'OBJECT') item.setDisplaySize(32, 32);
+          item.setDisplaySize(32, 32);
           this.container.add(item);
           this.items.push(item);
         } else if (this.inputType === 'OBJECT') {
@@ -288,6 +309,7 @@ export class EditorToolboxWidget {
     this.selectionWidth = 1;
     this.selectionHeight = 1;
     this.hovered = -1;
+    if (this.catalogMode) this.loadTileGroupTextures(this.groups[id]);
     this.draw();
   }
 
@@ -304,7 +326,82 @@ export class EditorToolboxWidget {
     this.scrollDragging = false;
     this.selectionEnd = null;
     this.hovered = -1;
+    this.loadObjectPreviews(this.objectGroups[id]);
     this.draw();
+  }
+
+  loadObjectPreviews(group) {
+    const scene = this.editorScene;
+    const pending = [];
+    for (const tile of group.tiles) {
+      if (!tile.key || !tile.previewPath || scene.textures.exists(tile.key) ||
+          this.pendingObjectPreviews.has(tile.key)) continue;
+      const queued = [scene.load.list, scene.load.inflight, scene.load.queue].some(files =>
+        Array.isArray(files?.entries) && files.entries.some(file => file.key === tile.key));
+      if (!queued) scene.load.image(tile.key, tile.previewPath);
+      this.pendingObjectPreviews.add(tile.key);
+      pending.push(tile);
+    }
+    if (!pending.length) return;
+
+    scene.load.once('complete', () => {
+      for (const tile of pending) {
+        this.pendingObjectPreviews.delete(tile.key);
+        if (!scene.textures.exists(tile.key)) {
+          console.error('Unable to load editor object preview:', tile.previewPath);
+        }
+      }
+      this.draw();
+    });
+    if (!scene.load.isLoading()) scene.load.start();
+  }
+
+  loadTileGroupTextures(group) {
+    if (!group) return;
+    const scene = this.editorScene;
+    const pending = [];
+    for (const tile of group.tiles) {
+      if (!tile.key || scene.textures.exists(tile.key) || this.pendingTileTextures.has(tile.key)) continue;
+      const queued = [scene.load.list, scene.load.inflight, scene.load.queue].some(files =>
+        Array.isArray(files?.entries) && files.entries.some(file => file.key === tile.key));
+      if (!queued) scene.load.image(tile.key, tile.key.slice('editor-strf:'.length));
+      this.pendingTileTextures.add(tile.key);
+      pending.push(tile);
+    }
+    if (!pending.length) {
+      this.prepareTileFrames(group.tiles);
+      return;
+    }
+
+    scene.load.once('complete', () => {
+      for (const tile of pending) {
+        this.pendingTileTextures.delete(tile.key);
+        if (!scene.textures.exists(tile.key)) {
+          console.error('Unable to load editor tile image:', tile.key);
+        }
+      }
+      this.prepareTileFrames(group.tiles);
+      this.draw();
+      scene.renderTilemaps?.();
+    });
+    if (!scene.load.isLoading()) scene.load.start();
+  }
+
+  prepareTileFrames(tiles) {
+    const scene = this.editorScene;
+    for (const tile of tiles) {
+      if (!tile.key || !tile.frame || !scene.textures.exists(tile.key)) continue;
+      const texture = scene.textures.get(tile.key);
+      if (texture.has(tile.frame)) continue;
+      const source = texture.source[0];
+      const width = tile.frameWidth ?? 32;
+      const height = tile.frameHeight ?? 32;
+      if (tile.frameX + width > source.width || tile.frameY + height > source.height) {
+        console.error('Editor tile frame exceeds its image bounds:', tile.key, tile.id);
+        continue;
+      }
+      texture.add(tile.frame, 0, tile.frameX, tile.frameY, width, height);
+    }
   }
 
   contains(pointer) {
