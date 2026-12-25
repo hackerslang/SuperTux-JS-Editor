@@ -20,6 +20,9 @@ export const GlobalGameConfig = {
     type: Phaser.AUTO,
     width: CANVAS_WIDTH,
     height: CANVAS_HEIGHT,
+    dom: {
+        createContainer: true
+    },
     // mipmapFilter: "LINEAR",
     plugins: {
         global: [

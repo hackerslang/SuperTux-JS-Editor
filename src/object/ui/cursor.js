@@ -4,8 +4,11 @@
         this.currentCursor = "default";
 
         this.defaultCursorTexture = "./assets/images/ui/cursor/mousecursor.png";
-        this.linkCursorTexture = "./assets/images/ui/cursor/mousecursor-link.png";
+        this.linkCursorTexture = "./assets/images/ui/cursor/mousecursor-link-32.png";
         this.downCursorTexture = "./assets/images/ui/cursor/mousecursor-click.png";
+        this.defaultCursorStyle = `url(${this.defaultCursorTexture}), default`;
+        this.linkCursorStyle = `url(${this.linkCursorTexture}), ${this.defaultCursorStyle}`;
+        this.downCursorStyle = `url(${this.downCursorTexture}), ${this.defaultCursorStyle}`;
 
         this.idleTimeout = 3000;
         this.idleTimer = this.idleTimeout;
@@ -20,7 +23,7 @@
     }
 
     setDefaultCursor() {
-        this.scene.input.setDefaultCursor(`url(${this.defaultCursorTexture}), pointer`);
+        this.scene.input.setDefaultCursor(this.defaultCursorStyle);
         this.currentCursor = "default";
         this.hoveringLink = false;
     }
@@ -29,7 +32,7 @@
         this.hoveringLink = bool;
         if (this.currentCursor === "hidden" || this.currentCursor === "link-down") return;
         if (bool && this.currentCursor !== "link-hover") {
-            this.scene.input.setDefaultCursor(`url(${this.linkCursorTexture}), pointer`);
+            this.scene.input.setDefaultCursor(this.linkCursorStyle);
             this.currentCursor = "link-hover";
         } else if (!bool && this.currentCursor !== "default") {
             this.setDefaultCursor();
@@ -38,7 +41,7 @@
 
     setCursorDown() {
         if (this.currentCursor !== "link-down") {
-            this.scene.input.setDefaultCursor(`url(${this.downCursorTexture}), pointer`);
+            this.scene.input.setDefaultCursor(this.downCursorStyle);
             this.currentCursor = "link-down";
         }
     }

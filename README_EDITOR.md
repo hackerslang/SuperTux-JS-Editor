@@ -132,16 +132,36 @@ it remains visible while editing.
 Use the mouse wheel to pan vertically, Shift+wheel to pan horizontally, and
 hold the arrow keys or WASD to pan in any direction. Ctrl slows arrow-key
 panning and right Shift speeds it up. Ctrl+plus/minus zooms; the wheel never
-changes zoom. The bottom bar lists tilemaps in depth order:
-click a numbered layer to select it, click `+` to add an empty non-solid
-tilemap, and scroll over the bar to reach more layers. Delete removes a
-selected tilemap (but not the last one). The selected tilemap is available
-through `layersWidget.getSelectedTilemap()`. Layer visibility and object-layer
-menus are not implemented yet.
+changes zoom. The selected tile or rectangular tile pattern appears as a
+translucent preview over the editable grid. Tiles in the palette are highlighted
+on hover and selection. The bottom bar lists tilemaps in depth order:
+click a numbered layer to select it, click `+` to choose a layer type, and
+scroll over the bar to reach more layers. The menu lists SuperTux's layer
+types, but only Tilemap can currently be added; the other choices are marked
+unavailable. Delete removes a
+selected tilemap (but not the last one). Right-click a tilemap to edit its name,
+integer Z-position, solidity, size, resize offsets, alpha and RGBA tint.
+Use the color picker for tint RGB and the separate field for tint alpha. Resize
+offsets shift tiles in tile units; resizing is limited to 1,000,000 tiles per
+layer. Speed, draw target (`normal` or `lightmap`), path reference, starting
+node and running are saved as metadata only and are not simulated in this
+editor. Path creation and editing are not supported. Settings changes can be
+undone and redone. Background
+entries show their image and Z-position in a read-only menu. Other object types
+are not shown in the bar, and layer visibility controls are not implemented.
+The selected tilemap is available through `layersWidget.getSelectedTilemap()`.
 The right-hand toolbox displays the SuperTux tile groups from
-`assets/images/tiles.strf` for new sectors, or the selected layer's tilesets
+`assets/images/tiles.json`, a compact JSON representation of the original
+`assets/images/tiles.strf` S-expression structure, for new sectors, or the selected layer's tilesets
 (the sector's tilesets when the layer does not define its own) for legacy
 sectors. Click or drag over the palette to select a rectangular group of tile
+
+When saving a catalog-based sector, the editor writes Phaser-compatible
+`tilesets` for the images used by its tilemaps and remaps catalog tile IDs to
+their image-sheet gids. The `catalogTileIds` mapping restores the original IDs
+when the sector is reopened in the editor. Image paths are relative to the app
+root; the exported JSON does not contain the image files. Tiles that cannot be
+represented by a 32-by-32 Phaser tile cause an explicit save error. Click or drag over the palette to select a rectangular group of tile
 IDs; scroll the wheel or drag the scrollbar to see more, and use the arrows or
 wheel over the group name to switch groups. The selection is
 available via `toolboxWidget.getTiles()`, `selectionWidth`, and
@@ -156,11 +176,17 @@ Fill to fill a connected region, or Replace to replace matching tiles across
 the selected layer. Dragging a Draw stroke paints continuously. The palette's
 eraser button selects Erase and its drawing button cycles through the four
 drawing modes. Special string values and unmapped tile IDs are shown as text.
-Objects can be browsed and selected, but object placement is not yet available.
+Use **Select or move objects** in the top toolbar to select and drag the player
+spawn and existing `objects` and `creatures` entries with numeric positions.
+Positions are moved at pixel precision; Escape cancels a drag or clears the
+selection. Undo and Redo support object movement. Known objects use catalog
+icons; others appear as labeled markers. Object placement, deletion and editing
+other kinds of sector data are not yet available. Object markers use 32-by-32
+selection bounds rather than the objects' gameplay collision bounds.
 The toolbar's Grid button cycles 32, 16, 8, 4 pixels and off; it changes
 the display only, not snapping. Undo and Redo support tile strokes and
-adding or deleting tilemap layers; history resets when a sector changes.
-Object editing and playable testing remain disabled.
+adding or deleting tilemap layers and editing their settings; history resets when a sector changes.
+Other object editing and playable testing remain disabled.
 On a narrow window, scroll over the toolbar to reach the other buttons.
 Run the tests with
 `node --experimental-vm-modules --test tests\cursor.test.cjs tests\sector_parser.test.cjs tests\layers_widget.test.cjs tests\toolbar_widget.test.cjs tests\toolbox_widget.test.cjs tests\overlay_widget.test.cjs`.
@@ -219,7 +245,8 @@ Run the tests with
 #### EditorLayersWidget (`editor/layers_widget.js`)
 - Phaser layer selector with add and scroll controls
 - Selects sector tilemap data; prefers a solid tilemap by default
-- Object-layer menus and visibility controls are not yet available
+- Right-click tilemaps for settings or backgrounds for read-only information
+- Other object-layer menus and visibility controls are not yet available
 
 #### EditorOverlayWidget (`editor/overlay_widget.js`)
 - Tile painting, erase, box, fill and replace interactions
@@ -275,7 +302,7 @@ this.scene.start('EditorScene');
 ### Tilemap Layers
 - Select, add and delete tilemap layers
 - Draw, erase, box-fill, flood-fill and replace tiles
-- Undo and redo tile edits and layer additions and deletions
+- Undo and redo tile edits, layer additions and deletions, and tilemap settings
 
 ### UI Framework ✅
 - 4 widget classes
@@ -293,7 +320,7 @@ this.scene.start('EditorScene');
 
 ### High Priority
 1. Object placement and editing
-2. Layer visibility UI and object-layer menus (EditorLayersWidget)
+2. Layer visibility UI and additional object-layer menus (EditorLayersWidget)
 3. Object dragging (EditorOverlayWidget)
 4. Implement the features behind the disabled toolbar buttons
 
@@ -461,3 +488,9 @@ editing, loaded-sector backgrounds and playable testing remain unfinished.
 ---
 
 **Start with [EDITOR_QUICK_REFERENCE.md](EDITOR_QUICK_REFERENCE.md) for immediate usage.**
+Reusable integer input: `IntegerTextBox` in
+`src/object/ui/widgets/integer_textbox.js` takes `{ scene, x, y, width, height,
+value, onChange }`. It accepts signed safe integers, restores incomplete input
+on blur, and exposes `getValue()`, `setValue(value)`, `input`, and `destroy()`.
+`onChange` runs for valid user edits; `setValue` does not invoke it. Rex input
+controls require Phaser's DOM container.

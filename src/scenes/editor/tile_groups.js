@@ -1,4 +1,8 @@
 function parseSExpression(source) {
+  if (Array.isArray(source)) {
+    if (source[0] !== 'supertux-tiles') throw new Error('Invalid editor tileset');
+    return source;
+  }
   if (typeof source !== 'string') throw new TypeError('Editor tileset is missing');
   const tokens = source.match(/"(?:\\.|[^"\\])*"|;[^\r\n]*|[()]|[^\s();" ]+/g) || [];
   const root = [];
@@ -52,6 +56,16 @@ function getIntegerList(field) {
 }
 
 export function parseTileGroups(source) {
+  if (typeof source === 'string') {
+    const trimmed = source.trim();
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      source = JSON.parse(trimmed);
+    }
+  }
+  if (typeof source === 'object' && source?.format === 'supertux-tiles') {
+    return source.groups.filter(group =>
+      typeof group.name === 'string' && Array.isArray(group.tiles));
+  }
   const entries = parseSExpression(source);
   const tileDefinitions = new Map();
   const groupDefinitions = [];

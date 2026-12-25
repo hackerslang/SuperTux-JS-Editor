@@ -2,6 +2,24 @@
  * Bottom layer selector, adapted from SuperTux's EditorLayersWidget.
  * Sector tilemaps are data objects rather than Phaser game objects.
  */
+import { supertuxTextStyle } from './editor_text.js';
+
+const LAYER_TYPES = [
+  { name: 'Tilemap', icon: 'tilemap', available: true },
+  { name: 'Background', icon: 'background' },
+  { name: 'Gradient', icon: 'gradient' },
+  { name: 'Level time', icon: 'clock' },
+  { name: 'Snow', icon: 'snow' },
+  { name: 'Rain', icon: 'rain' },
+  { name: 'Thunderstorm', icon: 'thunderstorm' },
+  { name: 'Clouds', icon: 'clouds' },
+  { name: 'Ghost particles', icon: 'ghostparticles' },
+  { name: 'Custom particles', icon: 'particle' },
+  { name: 'Custom particles file', icon: 'particle_file' },
+  { name: 'Text scroller', icon: 'textscroller' },
+  { name: 'Sound', icon: 'sound' }
+];
+
 export class EditorLayersWidget {
   constructor(editorScene) {
     this.editorScene = editorScene;
@@ -13,6 +31,9 @@ export class EditorLayersWidget {
     this.panelHeight = 32;
     this.layerStart = 160;
     this.slotWidth = 35;
+    this.addMenuOpen = false;
+    this.addMenuFirst = 0;
+    this.addMenuHovered = -1;
   }
 
   setup() {
@@ -53,9 +74,8 @@ export class EditorLayersWidget {
     this.graphics.fillRect(0, y, Math.max(0, this.width - 128), this.panelHeight);
 
     const addText = (x, text, color = '#b7cde0') => {
-      const label = scene.add.text(x, y + 8, text, {
-        fontFamily: 'Arial', fontSize: '13px', color
-      });
+      const label = scene.add.text(x, y + 8, text,
+        supertuxTextStyle({ fontSize: '13px', color }));
       this.container.add(label);
       this.labels.push(label);
     };
@@ -79,37 +99,101 @@ export class EditorLayersWidget {
         this.graphics.fillStyle(0xffffff, 0.4);
         this.graphics.fillRect(x, y, 32, 32);
       }
-      addIcon(x, layer ? (layer.solid ? 'tilemap' : 'tilemap_nonsolid') : 'add');
+      const isTilemap = layer && this.sector.getTileMaps().includes(layer);
+      addIcon(x, layer ? (isTilemap ? (layer.solid ? 'tilemap' : 'tilemap_nonsolid') : 'background') : 'add');
       if (layer && layer === this.selectedLayer) addIcon(x, 'selection');
       if (layer) addText(x + 8, String(layer.depth ?? layer['z-pos'] ?? layer.zpos ?? 0), '#ffffff');
     }
 
-    if (this.hovered >= 0 && this.hovered <= this.layers.length) {
+    if (!this.addMenuOpen && this.hovered >= 0 && this.hovered <= this.layers.length) {
       const layer = this.layers[this.hovered];
+      const tilemapIndex = layer ? this.sector.getTileMaps().indexOf(layer) : -1;
       const tip = layer
-        ? `${layer.name || 'Tilemap ' + (this.sector.getTileMaps().indexOf(layer) + 1)}${layer.solid ? ' (solid)' : ''}`
-        : 'Add tilemap layer';
-      const label = scene.add.text(8, y - 25, tip, {
-        fontFamily: 'Arial', fontSize: '13px', color: '#ffffff',
+        ? `${layer.name || (tilemapIndex >= 0 ? 'Tilemap ' + (tilemapIndex + 1) : 'Background')}${layer.solid ? ' (solid)' : ''} (right-click for settings)`
+        : 'Add layer';
+      const label = scene.add.text(8, y - 25, tip, supertuxTextStyle({
+        fontSize: '13px', color: '#ffffff',
         backgroundColor: '#101c2b', padding: { x: 5, y: 3 }
-      });
+      }));
       this.container.add(label);
       this.labels.push(label);
     }
+
+    if (this.addMenuOpen) this.drawAddMenu();
+  }
+
+  addMenuLayout() {
+    const rowHeight = 28;
+    const headerHeight = 42;
+    const bottom = this.height - this.panelHeight;
+    const rows = Math.max(1, Math.min(LAYER_TYPES.length,
+      Math.floor((bottom - 40 - headerHeight) / rowHeight)));
+    const width = Math.min(260, Math.max(0, this.width - 128));
+    const height = headerHeight + rows * rowHeight;
+    const anchor = this.layerStart + (this.layers.length - this.firstVisible) * this.slotWidth;
+    const x = Math.max(0, Math.min(anchor, this.width - 128 - width));
+    return { x, y: Math.max(0, bottom - height), width, height, rows, rowHeight, headerHeight };
+  }
+
+  drawAddMenu() {
+    const { x, y, width, height, rows, rowHeight, headerHeight } = this.addMenuLayout();
+    this.addMenuFirst = Math.min(this.addMenuFirst, LAYER_TYPES.length - rows);
+    this.graphics.fillStyle(0x1d3043, 0.98);
+    this.graphics.fillRect(x, y, width, height);
+    const addText = (px, py, value, color) => {
+      const text = this.editorScene.add.text(px, py, value,
+        supertuxTextStyle({ fontSize: '13px', color }));
+      this.container.add(text);
+      this.labels.push(text);
+    };
+    addText(x + 8, y + 5, rows < LAYER_TYPES.length ? 'Add layer (scroll)' : 'Add layer', '#ffffff');
+    addText(x + 8, y + 23, 'Grey = unavailable', '#9daab7');
+    for (let row = 0; row < rows; row++) {
+      const index = this.addMenuFirst + row;
+      const option = LAYER_TYPES[index];
+      const top = y + headerHeight + row * rowHeight;
+      if (index === this.addMenuHovered) {
+        this.graphics.fillStyle(0xffffff, 0.2);
+        this.graphics.fillRect(x, top, width, rowHeight);
+      }
+      const icon = this.editorScene.add.image(x + 4, top + 2, `editor:${option.icon}`)
+        .setOrigin(0).setDisplaySize(24, 24).setAlpha(option.available ? 1 : 0.45);
+      this.container.add(icon);
+      this.labels.push(icon);
+      addText(x + 34, top + 6, option.name, option.available ? '#ffffff' : '#9daab7');
+    }
+  }
+
+  addMenuItemAt(pointer) {
+    const { x, y, width, rows, rowHeight, headerHeight } = this.addMenuLayout();
+    if (pointer.x < x || pointer.x >= x + width || pointer.y < y + headerHeight) return -1;
+    const row = Math.floor((pointer.y - y - headerHeight) / rowHeight);
+    return row >= 0 && row < rows ? this.addMenuFirst + row : -1;
+  }
+
+  closeAddMenu() {
+    if (!this.addMenuOpen) return;
+    this.addMenuOpen = false;
+    this.addMenuHovered = -1;
+    this.draw();
   }
 
   refresh() {
     const sector = this.editorScene.sector;
     if (sector !== this.sector) {
+      this.addMenuOpen = false;
+      this.addMenuHovered = -1;
       this.sector = sector;
       this.selectedLayer = null;
       this.firstVisible = 0;
       this.hovered = -1;
     }
-    this.layers = sector ? sector.getTileMaps().slice() : [];
+    const backgrounds = sector?.getBackgrounds?.() ?? sector?.getData?.()?.backgrounds;
+    this.layers = sector ? [...sector.getTileMaps(), ...(Array.isArray(backgrounds)
+      ? backgrounds.filter(background => background && typeof background === 'object') : [])] : [];
     this.sortLayers();
     if (!this.layers.includes(this.selectedLayer)) {
-      this.selectedLayer = this.layers.find(layer => layer.solid) || this.layers[0] || null;
+      this.selectedLayer = sector?.getTileMaps().find(layer => layer.solid) || sector?.getTileMaps()[0] || null;
     }
     this.draw();
   }
@@ -137,7 +221,7 @@ export class EditorLayersWidget {
   }
 
   selectLayer(layer) {
-    if (!this.layers.includes(layer)) {
+    if (!this.sector?.getTileMaps().includes(layer)) {
       throw new RangeError('Cannot select a tilemap outside the current sector');
     }
     this.selectedLayer = layer;
@@ -152,6 +236,14 @@ export class EditorLayersWidget {
   }
 
   onPointerMove(pointer) {
+    if (this.addMenuOpen) {
+      const hovered = this.addMenuItemAt(pointer);
+      if (hovered !== this.addMenuHovered) {
+        this.addMenuHovered = hovered;
+        this.draw();
+      }
+      return;
+    }
     let hovered = -1;
     if (this.contains(pointer) && pointer.x >= this.layerStart) {
       const slot = Math.floor((pointer.x - this.layerStart) / this.slotWidth);
@@ -165,17 +257,52 @@ export class EditorLayersWidget {
   }
 
   onPointerDown(pointer) {
+    if (this.addMenuOpen) {
+      const item = this.addMenuItemAt(pointer);
+      if (item >= 0) {
+        if ((pointer.event?.button ?? 0) === 0 && LAYER_TYPES[item].available) {
+          this.closeAddMenu();
+          this.addLayer();
+        }
+      } else {
+        this.closeAddMenu();
+      }
+      return true;
+    }
     if (!this.contains(pointer)) return false;
-    if ((pointer.event && pointer.event.button !== 0) || pointer.x < this.layerStart) return true;
+    if (pointer.x < this.layerStart) return true;
     const slot = Math.floor((pointer.x - this.layerStart) / this.slotWidth);
     if (slot >= this.getVisibleSlots()) return true;
     const index = this.firstVisible + slot;
-    if (index === this.layers.length) this.addLayer();
-    else if (index < this.layers.length) this.selectLayer(this.layers[index]);
+    const button = pointer.event?.button ?? 0;
+    const layer = this.layers[index];
+    if (button === 2 && layer) {
+      const isTilemap = this.sector.getTileMaps().includes(layer);
+      if (isTilemap) this.selectLayer(layer);
+      this.editorScene.layerSettings.open(layer, isTilemap ? 'tilemap' : 'background');
+    } else if (button === 0) {
+      if (index === this.layers.length) {
+        this.addMenuOpen = true;
+        this.addMenuFirst = 0;
+        this.addMenuHovered = -1;
+        this.editorScene.overlayWidget?.onPointerUp?.();
+        this.editorScene.penDown = false;
+        this.draw();
+      }
+      else if (layer && this.sector.getTileMaps().includes(layer)) this.selectLayer(layer);
+    }
     return true;
   }
 
   onWheel(pointer, deltaY) {
+    if (this.addMenuOpen) {
+      const { rows } = this.addMenuLayout();
+      this.addMenuFirst = Math.max(0, Math.min(LAYER_TYPES.length - rows,
+        this.addMenuFirst + Math.sign(deltaY)));
+      this.addMenuHovered = -1;
+      this.draw();
+      return true;
+    }
     if (!this.contains(pointer)) return false;
     const max = Math.max(0, this.layers.length + 1 - this.getVisibleSlots());
     this.firstVisible = Math.max(0, Math.min(max, this.firstVisible + Math.sign(deltaY)));

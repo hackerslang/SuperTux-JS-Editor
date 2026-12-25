@@ -1,6 +1,8 @@
 /**
  * Phaser toolbar based on the actions in SuperTux's EditorToolbarWidget.
  */
+import { supertuxTextStyle } from './editor_text.js';
+
 export class EditorToolbarWidget {
   constructor(editorScene) {
     this.editorScene = editorScene;
@@ -25,7 +27,8 @@ export class EditorToolbarWidget {
     this.addButton('save', 'Save', () => scene.saveLevel(), () => !!scene.levelLoaded, 'Save sector JSON');
     this.addButton('open', 'Open', () => scene.openLevelFile(), () => true, 'Open sector JSON');
     this.addButton('mode', 'Mode', null, () => false, 'Toggle tile / object mode');
-    this.addButton('select', 'Select', null, () => false, 'Select or move objects');
+    this.addButton('select', 'Select', () => scene.setSelectTool(), () => !!scene.levelLoaded,
+      'Select or move objects');
     for (const [name, label, tip] of [
       ['erase', 'Erase', 'Erase tiles or objects'],
       ['draw', 'Draw', 'Draw tiles'],
@@ -86,8 +89,8 @@ export class EditorToolbarWidget {
       if (!button) break;
       const enabled = button.isEnabled();
       const x = slot * this.buttonWidth;
-      if (index === this.hovered) {
-        this.graphics.fillStyle(0xffffff, 0.3);
+      if (index === this.hovered || (button.name === 'select' && scene.activeTool === 'SELECT')) {
+        this.graphics.fillStyle(0xffffff, index === this.hovered ? 0.3 : 0.2);
         this.graphics.fillRect(x, this.y, 32, 32);
       }
       const icon = scene.add.image(x, this.y, `editor:${button.icon}`).setOrigin(0);
@@ -104,10 +107,10 @@ export class EditorToolbarWidget {
       } else if (!button.isEnabled()) {
         tip += button.onClick ? ' (nothing to do)' : ' (not available yet)';
       }
-      const label = scene.add.text(4, this.y + this.height + 2, tip, {
-        fontFamily: 'Arial', fontSize: '13px', color: '#ffffff',
+      const label = scene.add.text(4, this.y + this.height + 2, tip, supertuxTextStyle({
+        fontSize: '13px', color: '#ffffff',
         backgroundColor: '#101c2b', padding: { x: 5, y: 3 }
-      });
+      }));
       this.container.add(label);
       this.labels.push(label);
     }

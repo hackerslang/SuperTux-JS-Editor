@@ -1,6 +1,8 @@
 /**
  * Centered group selector matching the SuperTux editor menus.
  */
+import { supertuxTextStyle } from './editor_text.js';
+
 export class EditorGroupMenu {
   constructor(scene) {
     this.scene = scene;
@@ -78,7 +80,7 @@ export class EditorGroupMenu {
       this.container.add(label);
       this.labels.push(label);
     };
-    const style = { fontFamily: 'Arial', fontSize: '18px', color: '#ffffff' };
+    const style = supertuxTextStyle({ fontSize: '18px', color: '#ffffff' });
     text(x + 20, y + 15, this.type === 'tiles' ? 'Tiles' : 'Objects', style);
     for (let row = 0; row < rows; row++) {
       const index = this.firstVisible + row;

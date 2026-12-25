@@ -1,5 +1,6 @@
 import { parseObjectGroups } from './object_groups.js';
 import { parseTileGroups } from './tile_groups.js';
+import { supertuxTextStyle } from './editor_text.js';
 
 /**
  * Phaser tile palette based on SuperTux's EditorToolboxWidget and tilebox.
@@ -52,6 +53,8 @@ export class EditorToolboxWidget {
     }
     this.graphics = scene.add.graphics();
     this.container = scene.add.container(0, 0, [this.graphics]);
+    this.highlight = scene.add.graphics();
+    this.container.add(this.highlight);
     this.scrollbar = scene.add.graphics();
     this.container.add(this.scrollbar);
     scene.cameras.main.ignore(this.container);
@@ -68,7 +71,7 @@ export class EditorToolboxWidget {
       ...tilesets,
       ...(scene.sector?.getTileMaps?.() || []).flatMap(tilemap => tilemap.tilesets || [])
     ];
-    this.catalogMode = scene.level?.tileset?.endsWith('tiles.strf') === true;
+    this.catalogMode = /(?:tiles\.strf|tiles\.json)$/.test(scene.level?.tileset || '');
     const signature = JSON.stringify([tilesets, allTilesets, this.catalogMode]);
     if (this.sector === scene.sector && this.tilesetSignature === signature) return;
     this.sector = scene.sector;
@@ -89,6 +92,10 @@ export class EditorToolboxWidget {
       this.groups = this.tileGroups;
       this.status = this.groups.length ? '' : (this.tileStatus || 'No tile groups');
       this.loadTileGroupTextures(this.groups[this.selectedTileGroup]);
+      const used = new Set((scene.sector?.getTileMaps?.() || [])
+        .flatMap(layer => layer.data.flat()).filter(id => typeof id === 'number' && id > 0));
+      const tiles = this.groups.flatMap(group => group.tiles.filter(tile => used.has(tile.id)));
+      this.loadTileGroupTextures({ tiles });
       this.draw();
       scene.renderTilemaps?.();
       return;
@@ -209,13 +216,13 @@ export class EditorToolboxWidget {
     }
     this.items = [];
     this.graphics.clear();
+    this.highlight.clear();
     this.scrollbar.clear();
     this.graphics.fillStyle(0xe6e6ff, 0.6);
     this.graphics.fillRect(x, this.top, this.panelWidth, Math.max(0, this.height - this.top));
     const text = (px, py, value, color = '#b7cde0', backgroundColor) => {
-      const item = scene.add.text(px, py, value, {
-        fontFamily: 'Arial', fontSize: '12px', color, backgroundColor
-      });
+      const item = scene.add.text(px, py, value,
+        supertuxTextStyle({ fontSize: '12px', color, backgroundColor }));
       this.container.add(item);
       this.items.push(item);
     };
@@ -229,9 +236,13 @@ export class EditorToolboxWidget {
     text(x + 79, this.top + 42, 'Objects', '#283747');
     const modes = ['DRAW', 'BOX', 'FILL', 'REPLACE'];
     const modeIndex = Math.max(0, modes.indexOf(this.selectMode));
+    if (scene.activeTool === 'SELECT') {
+      this.graphics.fillStyle(0xffffff, 0.3);
+      this.graphics.fillRect(x + 96, this.top + 64, 32, 32);
+    }
     for (const [slot, icon] of [[0, 'rubber'], [1, `select-mode${modeIndex}`], [3, 'arrow']]) {
       const item = scene.add.image(x + slot * 32, this.top + 64, `editor:${icon}`).setOrigin(0);
-      item.setAlpha(slot === 3 ? 0.35 : 1);
+      item.setAlpha(1);
       this.container.add(item);
       this.items.push(item);
     }
@@ -254,8 +265,8 @@ export class EditorToolboxWidget {
           row + this.scrollRow >= Math.min(this.dragStart.row, this.selectionEnd.row) &&
           row + this.scrollRow <= Math.max(this.dragStart.row, this.selectionEnd.row);
         if (selected || index === this.hovered) {
-          this.graphics.fillStyle(selected ? 0x3366ff : 0xffffff, selected ? 0.6 : 0.4);
-          this.graphics.fillRect(px, py, 32, 32);
+          this.highlight.fillStyle(selected ? 0x3366ff : 0xffffff, selected ? 0.6 : 0.4);
+          this.highlight.fillRect(px, py, 32, 32);
         }
         if (tile.key && scene.textures.exists(tile.key)) {
           this.prepareTileFrames([tile]);
@@ -268,6 +279,7 @@ export class EditorToolboxWidget {
         }
       }
     }
+    this.container.bringToTop(this.highlight);
     if (this.inputType === 'OBJECT') {
       const hovered = group.tiles[this.hovered];
       if (hovered) text(x + 2, this.height - 34, hovered.id.slice(0, 20), '#283747', '#e6e6ff');
@@ -352,6 +364,7 @@ export class EditorToolboxWidget {
         }
       }
       this.draw();
+      scene.objectWidget?.render();
     });
     if (!scene.load.isLoading()) scene.load.start();
   }
@@ -460,8 +473,9 @@ export class EditorToolboxWidget {
       else this.editorScene.groupMenu.open('tiles', this.groups, this.selectedTileGroup);
     } else if (pointer.y < this.top + 64) {
       this.editorScene.groupMenu.open('objects', this.objectGroups, this.selectedObjectGroup);
-    } else if (pointer.y >= this.top + 64 && pointer.y < this.paletteTop && x < 64) {
+    } else if (pointer.y >= this.top + 64 && pointer.y < this.paletteTop && (x < 64 || x >= 96)) {
       if (x < 32) this.editorScene.setTileTool('ERASE');
+      else if (x >= 96) this.editorScene.setSelectTool();
       else {
         const modes = ['DRAW', 'BOX', 'FILL', 'REPLACE'];
         const index = modes.indexOf(this.selectMode);
@@ -477,6 +491,7 @@ export class EditorToolboxWidget {
         if (this.inputType === 'OBJECT') {
           this.selectedObject = group.tiles[cell.row * 4 + cell.col].id;
         } else {
+          if (this.editorScene.activeTool === 'SELECT') this.editorScene.setTileTool('DRAW');
           this.dragStart = cell;
           this.dragging = true;
           this.updateSelection(cell);

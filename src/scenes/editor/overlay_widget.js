@@ -6,6 +6,7 @@ export class EditorOverlayWidget {
     this.editorScene = editorScene;
     this.showDraggables = true;
     this.stroke = null;
+    this.objectDrag = null;
   }
 
   update() {}
@@ -27,8 +28,22 @@ export class EditorOverlayWidget {
 
   onPointerDown(pointer) {
     if (pointer.event && pointer.event.button !== 0) return;
-    const cell = this.getCell(pointer);
     const scene = this.editorScene;
+    if (scene.activeTool === 'SELECT') {
+      const world = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      const entry = scene.objectWidget.at(world);
+      if (!entry) {
+        scene.deselectObject();
+        return;
+      }
+      scene.selectObject(entry.object);
+      this.objectDrag = {
+        sector: scene.sector, entry, start: world,
+        before: { x: entry.position.x, y: entry.position.y, realY: entry.position.realY }
+      };
+      return;
+    }
+    const cell = this.getCell(pointer);
     const layer = scene.layersWidget.getSelectedTilemap();
     if (!cell || !layer || scene.toolboxWidget.inputType !== 'TILE') return;
 
@@ -47,6 +62,19 @@ export class EditorOverlayWidget {
   }
 
   onPointerMove(pointer) {
+    if (this.objectDrag) {
+      const { entry, before, start, sector } = this.objectDrag;
+      const scene = this.editorScene;
+      if (scene.sector !== sector || !scene.objectWidget.contains(entry)) return;
+      const world = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      const dx = Math.round(world.x - start.x) / 32;
+      const dy = Math.round(world.y - start.y) / 32;
+      entry.position.x = before.x + dx;
+      entry.position.y = before.y + dy;
+      if (Number.isFinite(before.realY)) entry.position.realY = before.realY + dy;
+      scene.objectWidget.updatePosition(entry);
+      return;
+    }
     if (!this.stroke) return;
     const scene = this.editorScene;
     if (scene.toolboxWidget.contains(pointer) || scene.toolbarWidget.contains(pointer) ||
@@ -73,6 +101,20 @@ export class EditorOverlayWidget {
   }
 
   onPointerUp() {
+    if (this.objectDrag) {
+      const { entry, before, sector } = this.objectDrag;
+      this.objectDrag = null;
+      const scene = this.editorScene;
+      if (scene.sector !== sector || !scene.objectWidget.contains(entry)) {
+        console.error('Cannot finish moving an object because the sector has changed');
+        return true;
+      }
+      const after = { x: entry.position.x, y: entry.position.y, realY: entry.position.realY };
+      if (before.x !== after.x || before.y !== after.y || before.realY !== after.realY) {
+        scene.recordObjectMove(sector, entry, before, after);
+      }
+      return true;
+    }
     if (!this.stroke) return false;
     const stroke = this.stroke;
     if (stroke.mode === 'BOX') {
@@ -89,6 +131,21 @@ export class EditorOverlayWidget {
     const changes = Array.from(stroke.changes.values()).filter(change => change.before !== change.after);
     if (changes.length) this.editorScene.recordTileChanges(stroke.sector, stroke.layer, changes);
     return true;
+  }
+
+  cancelObjectDrag() {
+    if (!this.objectDrag) return;
+    const { entry, before, sector } = this.objectDrag;
+    this.objectDrag = null;
+    const scene = this.editorScene;
+    if (scene.sector !== sector || !scene.objectWidget.contains(entry)) {
+      console.error('Cannot cancel object movement because the sector has changed');
+      return;
+    }
+    entry.position.x = before.x;
+    entry.position.y = before.y;
+    if (before.realY !== undefined) entry.position.realY = before.realY;
+    scene.objectWidget.updatePosition(entry);
   }
 
   pattern(x, y) {

@@ -10,7 +10,11 @@ import { EditorToolboxWidget } from './editor/toolbox_widget.js';
 import { EditorGroupMenu } from './editor/group_menu.js';
 import { EditorLayersWidget } from './editor/layers_widget.js';
 import { EditorOverlayWidget } from './editor/overlay_widget.js';
+import { EditorObjectWidget } from './editor/object_widget.js';
 import { EditorToolbarWidget } from './editor/toolbar_widget.js';
+import { LayerSettingsMenu } from './editor/layer_settings_menu.js';
+import { supertuxTextStyle } from './editor/editor_text.js';
+import { prepareSectorWithCatalog, restoreCatalogTileIds } from '../object/level/tileset_catalog.js';
 import { Cursor } from '../object/ui/cursor.js';
 import { Timer } from '../object/timer.js';
 
@@ -60,6 +64,7 @@ export class EditorScene extends Phaser.Scene {
     this.altPressed = false;
     this.keyZoomed = false;
     this.penDown = false;
+    this.activeTool = 'TILE';
     this.mousePos = { x: 0, y: 0 };
 
     // Editor UI widgets
@@ -120,11 +125,13 @@ export class EditorScene extends Phaser.Scene {
 
   preload() {
     this.load.text('editor:object-info', './assets/images/editor/objects.stoi');
-    this.load.text('editor:tile-info', './assets/images/tiles.strf');
+    this.load.text('editor:tile-info', './assets/images/tiles.json');
     for (const name of [
       'undo', 'redo', 'grid_button', 'play_button', 'save', 'toggle_tile_object_mode',
       'arrow', 'rubber', 'select-mode0', 'select-mode1', 'select-mode2', 'select-mode3',
-      'tilemap', 'tilemap_nonsolid', 'selection', 'add', 'spawnpoint'
+      'tilemap', 'tilemap_nonsolid', 'selection', 'add', 'spawnpoint', 'background',
+      'gradient', 'clock', 'snow', 'rain', 'thunderstorm', 'clouds', 'ghostparticles',
+      'particle', 'particle_file', 'textscroller', 'sound'
     ]) {
       this.load.image(`editor:${name}`, `./assets/images/editor/${name}.png`);
     }
@@ -137,15 +144,18 @@ export class EditorScene extends Phaser.Scene {
     this.toolboxWidget = new EditorToolboxWidget(this);
     this.layersWidget = new EditorLayersWidget(this);
     this.overlayWidget = new EditorOverlayWidget(this);
+    this.objectWidget = new EditorObjectWidget(this);
     this.toolbarWidget = new EditorToolbarWidget(this);
     this.groupMenu = new EditorGroupMenu(this);
+    this.layerSettings = new LayerSettingsMenu(this);
 
     this.widgets = [
       this.toolboxWidget,
       this.layersWidget,
       this.overlayWidget,
       this.toolbarWidget,
-      this.groupMenu
+      this.groupMenu,
+      this.layerSettings
     ];
 
     // Setup camera
@@ -162,10 +172,14 @@ export class EditorScene extends Phaser.Scene {
     this.tileWorld = this.add.container(0, 0);
     this.workspace = this.add.graphics();
     this.tilePreview = this.add.graphics();
+    this.tilePreviewSprites = this.add.container(0, 0).setAlpha(0.5).setVisible(false);
+    this.tilePreviewCache = null;
+    this.previewPointer = null;
     this.spawnMarker = this.add.image(0, 0, 'editor:spawnpoint').setOrigin(0);
     this.hudCamera = this.cameras.add(0, 0, camera.width, camera.height);
     this.hudCamera.ignore([this.backdrop, this.panorama, this.hills, this.tileWorld,
-      this.workspace, this.tilePreview, this.spawnMarker]);
+      this.workspace, this.tilePreview, this.tilePreviewSprites, this.spawnMarker]);
+    this.objectWidget.setup();
     this.layersWidget.setup();
     this.toolbarWidget.setup();
     this.toolboxWidget.setup();
@@ -174,12 +188,16 @@ export class EditorScene extends Phaser.Scene {
     this.cursorIcon = this.add.image(0, 0, 'editor:select-mode0')
       .setOrigin(0).setDepth(this.LAYER_GUI + 100).setVisible(false);
     camera.ignore(this.cursorIcon);
-    this.events.once('shutdown', () => this.cursor.destroy());
+    this.events.once('shutdown', () => {
+      this.layerSettings.close();
+      this.cursor.destroy();
+    });
 
     if (!this.levelLoaded) {
       this.levelFromNothing();
     } else {
       this.refreshWorkspace();
+      this.objectWidget.refresh();
       this.layersWidget.refresh();
       this.toolboxWidget.refresh();
     }
@@ -234,6 +252,9 @@ export class EditorScene extends Phaser.Scene {
         for (const tile of group.tiles) if (tile.id) lookup.set(tile.id, tile);
       }
       const rendered = { container: this.add.container(0, 0), lookup, sprites: new Map() };
+      const tint = layer.tint;
+      const tintAlpha = Array.isArray(tint) && Number.isFinite(tint[3]) ? tint[3] : 1;
+      rendered.container.setAlpha((layer.alpha ?? 1) * tintAlpha);
       this.renderedLayers.set(layer, rendered);
       this.tileWorld.add(rendered.container);
       for (let y = 0; y < layer.data.length; y++) {
@@ -259,10 +280,19 @@ export class EditorScene extends Phaser.Scene {
     }
     else if (value !== 0) {
       sprite = this.add.text(px, py, String(value).slice(0, 4), {
-        fontFamily: 'Arial', fontSize: '11px', color: '#ffffff', backgroundColor: '#59436b'
+        ...supertuxTextStyle({
+          fontSize: '11px',
+          color: '#ffffff',
+          backgroundColor: '#59436b'
+        })
       });
     }
     if (sprite) {
+      if (Array.isArray(layer.tint) && layer.tint.length >= 3 &&
+          layer.tint.slice(0, 3).every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+        const [red, green, blue] = layer.tint.map(value => Math.round(value * 255));
+        sprite.setTint((red << 16) | (green << 8) | blue);
+      }
       rendered.container.add(sprite);
       rendered.sprites.set(key, sprite);
     }
@@ -279,7 +309,11 @@ export class EditorScene extends Phaser.Scene {
 
   updateTilePreview(pointer) {
     this.tilePreview.clear();
-    if (!this.enabled || this.groupMenu.isOpen || this.toolboxWidget.inputType !== 'TILE' ||
+    this.tilePreviewSprites.setVisible(false);
+    if (!this.enabled || pointer.x < 0 || pointer.y < 0 ||
+        pointer.x >= this.cameras.main.width || pointer.y >= this.cameras.main.height ||
+        this.groupMenu.isOpen || this.layerSettings?.isOpen || this.layersWidget.addMenuOpen ||
+        this.activeTool === 'SELECT' || this.toolboxWidget.inputType !== 'TILE' ||
         this.toolboxWidget.contains(pointer) ||
         this.toolbarWidget.contains(pointer) || this.layersWidget.contains(pointer)) return;
     const cell = this.overlayWidget.getCell?.(pointer);
@@ -293,8 +327,51 @@ export class EditorScene extends Phaser.Scene {
       (this.toolboxWidget.selectMode === 'ERASE' ? 1 : this.toolboxWidget.selectionWidth);
     const height = box ? Math.abs(stroke.start.y - cell.y) + 1 :
       (this.toolboxWidget.selectMode === 'ERASE' ? 1 : this.toolboxWidget.selectionHeight);
+    const mode = stroke?.mode ?? this.toolboxWidget.selectMode;
+    if (mode !== 'ERASE') {
+      const tiles = stroke ? stroke.tiles : this.toolboxWidget.getTiles();
+      const selectionWidth = stroke ? stroke.width : this.toolboxWidget.selectionWidth;
+      const selectionHeight = stroke ? stroke.height : this.toolboxWidget.selectionHeight;
+      const columns = Math.min(selectionWidth, layer.data[0].length - x, box ? width : selectionWidth);
+      const rows = Math.min(selectionHeight, layer.data.length - y, box ? height : selectionHeight);
+      const rendered = this.renderedLayers?.get(layer);
+      const signature = JSON.stringify([tiles, selectionWidth, columns, rows]);
+      if (!this.tilePreviewCache || this.tilePreviewCache.rendered !== rendered ||
+          this.tilePreviewCache.layer !== layer || this.tilePreviewCache.signature !== signature) {
+        this.tilePreviewSprites.removeAll(true);
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < columns; col++) {
+            const value = tiles[row * selectionWidth + col];
+            if (value === 0 || value === undefined) continue;
+            const tile = rendered?.lookup.get(value);
+            let sprite;
+            if (tile?.key && this.textures.exists(tile.key)) {
+              this.toolboxWidget.prepareTileFrames([tile]);
+              sprite = this.add.image(col * 32, row * 32, tile.key, tile.frame).setOrigin(0);
+            } else {
+              sprite = this.add.text(col * 32, row * 32, String(value).slice(0, 4),
+                supertuxTextStyle({ fontSize: '11px', color: '#ffffff', backgroundColor: '#59436b' }));
+            }
+            if (Array.isArray(layer.tint) && layer.tint.length >= 3 &&
+                layer.tint.slice(0, 3).every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+              const [red, green, blue] = layer.tint.map(value => Math.round(value * 255));
+              sprite.setTint((red << 16) | (green << 8) | blue);
+            }
+            this.tilePreviewSprites.add(sprite);
+          }
+        }
+        this.tilePreviewCache = { rendered, layer, signature };
+      }
+      this.tilePreviewSprites.setPosition((layer.x ?? 0) + x * 32, (layer.y ?? 0) + y * 32)
+        .setVisible(true);
+    }
     this.tilePreview.lineStyle(2, 0xffffff, 0.9);
     this.tilePreview.strokeRect((layer.x ?? 0) + x * 32, (layer.y ?? 0) + y * 32, width * 32, height * 32);
+  }
+
+  clearTilePreview() {
+    this.tilePreview.clear();
+    this.tilePreviewSprites.setVisible(false);
   }
 
   /**
@@ -310,6 +387,7 @@ export class EditorScene extends Phaser.Scene {
    * Setup input event handling
    */
   setupInputHandling() {
+    this.input.mouse?.disableContextMenu();
     this.cameraKeys = this.input.keyboard.addKeys('LEFT,RIGHT,UP,DOWN,W,A,S,D');
     // Keyboard input
     this.input.keyboard.on('keydown', (event) => {
@@ -348,7 +426,8 @@ export class EditorScene extends Phaser.Scene {
     this.input.on('gameout', () => {
       this.cursorIcon.setVisible(false);
       this.cursor.setCursorLink(false);
-      this.tilePreview.clear();
+      this.previewPointer = null;
+      this.clearTilePreview();
     });
 
     this.input.on('gameover', () => {
@@ -357,8 +436,15 @@ export class EditorScene extends Phaser.Scene {
 
     // Widget scrolling takes priority over camera scrolling.
     this.input.on('wheel', (pointer, over, deltaX, deltaY, deltaZ) => {
+      if (this.layerSettings?.isOpen) return;
       if (this.groupMenu.isOpen) {
         this.groupMenu.onWheel(deltaY);
+        return;
+      }
+      if (this.layersWidget.addMenuOpen) {
+        this.layersWidget.onWheel(pointer, deltaY);
+        this.layersWidget.onPointerMove(pointer);
+        this.updateEditorCursor(pointer);
         return;
       }
       if (!this.layersWidget.onWheel(pointer, deltaY) &&
@@ -372,9 +458,22 @@ export class EditorScene extends Phaser.Scene {
 
   handlePointerMove(pointer) {
     this.mousePos = { x: pointer.x, y: pointer.y };
+    this.previewPointer = pointer;
+    if (this.layerSettings?.isOpen) {
+      this.clearTilePreview();
+      this.cursorIcon?.setVisible(false);
+      this.cursor?.setCursorLink(false);
+      return;
+    }
     if (this.groupMenu.isOpen) {
       this.groupMenu.onPointerMove(pointer);
-      this.tilePreview.clear();
+      this.clearTilePreview();
+      this.updateEditorCursor(pointer);
+      return;
+    }
+    if (this.layersWidget.addMenuOpen) {
+      this.layersWidget.onPointerMove(pointer);
+      this.clearTilePreview();
       this.updateEditorCursor(pointer);
       return;
     }
@@ -388,6 +487,11 @@ export class EditorScene extends Phaser.Scene {
 
   updateEditorCursor(pointer) {
     if (!this.cursor || !this.cursorIcon || !this.enabled) return;
+    if (this.layerSettings?.isOpen) {
+      this.cursorIcon.setVisible(false);
+      this.cursor.setCursorLink(false);
+      return;
+    }
     const camera = this.cameras.main;
     if (pointer.x < 0 || pointer.y < 0 || pointer.x >= camera.width || pointer.y >= camera.height) {
       this.cursorIcon.setVisible(false);
@@ -399,8 +503,13 @@ export class EditorScene extends Phaser.Scene {
       this.cursor.setCursorLink(this.groupMenu.itemAt(pointer) >= 0);
       return;
     }
+    if (this.layersWidget.addMenuOpen) {
+      this.cursorIcon.setVisible(false);
+      this.cursor.setCursorLink(this.layersWidget.addMenuHovered === 0);
+      return;
+    }
     this.cursorIcon.setPosition(pointer.x + 16, pointer.y - 32)
-      .setVisible(this.toolboxWidget.inputType === 'TILE');
+      .setVisible(this.activeTool !== 'SELECT' && this.toolboxWidget.inputType === 'TILE');
 
     const toolbarButton = this.toolbarWidget.buttons[this.toolbarWidget.hovered];
     const toolbarAction = !!toolbarButton && toolbarButton.isEnabled();
@@ -409,8 +518,12 @@ export class EditorScene extends Phaser.Scene {
     const x = pointer.x - Math.max(0, toolbox.width - toolbox.panelWidth);
     const groupAction = toolbox.contains(pointer) && pointer.y < toolbox.top + 64;
     const toolAction = toolbox.contains(pointer) && pointer.y >= toolbox.top + 64 &&
-      pointer.y < toolbox.paletteTop && x < 64;
-    this.cursor.setCursorLink(toolbarAction || layerAction || toolbox.hovered >= 0 || groupAction || toolAction);
+      pointer.y < toolbox.paletteTop && (x < 64 || x >= 96);
+    const objectAction = this.activeTool === 'SELECT' && !toolbox.contains(pointer) &&
+      !this.toolbarWidget.contains(pointer) && !this.layersWidget.contains(pointer) &&
+      !!this.objectWidget.at(camera.getWorldPoint(pointer.x, pointer.y));
+    this.cursor.setCursorLink(toolbarAction || layerAction || toolbox.hovered >= 0 ||
+      groupAction || toolAction || objectAction);
   }
 
   /**
@@ -418,10 +531,26 @@ export class EditorScene extends Phaser.Scene {
    */
   handleKeyDown(event) {
     if (!this.enabled) return;
+    if (this.layerSettings?.isOpen) {
+      if (event.key === 'Escape' || event.keyCode === Phaser.Input.Keyboard.KeyCodes.ESC) {
+        this.layerSettings.close();
+      }
+      event.preventDefault();
+      return;
+    }
     if (this.groupMenu?.isOpen) {
       this.groupMenu.onKeyDown(event);
       if (!this.groupMenu.isOpen && this.input.activePointer) {
         this.handlePointerMove(this.input.activePointer);
+      }
+      event.preventDefault();
+      return;
+    }
+    if (this.layersWidget?.addMenuOpen) {
+      if (event.key === 'Escape' || event.keyCode === Phaser.Input.Keyboard.KeyCodes.ESC) {
+        this.layersWidget.closeAddMenu();
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        this.layersWidget.onWheel(this.input.activePointer, event.key === 'ArrowUp' ? -1 : 1);
       }
       event.preventDefault();
       return;
@@ -513,8 +642,13 @@ export class EditorScene extends Phaser.Scene {
 
   handlePointerDown(pointer) {
     if (!this.enabled) return;
+    if (this.layerSettings?.isOpen) return;
     if (this.groupMenu.isOpen) {
       this.groupMenu.onPointerDown(pointer);
+      return;
+    }
+    if (this.layersWidget.addMenuOpen) {
+      this.layersWidget.onPointerDown(pointer);
       return;
     }
     if (this.toolboxWidget.onPointerDown(pointer)) return;
@@ -534,6 +668,7 @@ export class EditorScene extends Phaser.Scene {
   }
 
   handlePointerUp(pointer) {
+    if (this.layerSettings?.isOpen) return;
     if (this.groupMenu.isOpen) return;
     if (this.toolboxWidget.onPointerUp(pointer)) return;
     if (!this.penDown) return;
@@ -562,6 +697,7 @@ export class EditorScene extends Phaser.Scene {
    * Create a new level from nothing
    */
   levelFromNothing() {
+    this.layerSettings?.close();
     this.groupMenu?.close();
     this.overlayWidget?.onPointerUp?.();
     this.loadRevision++;
@@ -571,7 +707,7 @@ export class EditorScene extends Phaser.Scene {
     this.level = new Level({ scene: this });
     this.level.name = "";
     this.level.license = this.LEVEL_DEFAULT_LICENSE;
-    this.level.tileset = "./assets/images/tiles.strf";
+    this.level.tileset = "./assets/images/tiles.json";
 
     this.sector = SectorParser.fromNothing(this.level, this.DEFAULT_SECTOR_NAME);
     this.defaultSector = this.sector;
@@ -584,6 +720,7 @@ export class EditorScene extends Phaser.Scene {
     this.tempLevel = true;
     this.timeSinceLastSave = 0;
     this.refreshWorkspace();
+    this.objectWidget?.refresh();
     this.layersWidget?.refresh();
     this.toolboxWidget?.refresh();
   }
@@ -610,7 +747,8 @@ export class EditorScene extends Phaser.Scene {
       const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
       const level = new Level({ scene: this });
       level.tileset = typeof data.tileset === 'string' ? data.tileset : null;
-      const sector = SectorParser.fromData(data, level);
+      const sectorData = restoreCatalogTileIds(data);
+      const sector = SectorParser.fromData(sectorData, level);
       const checkTilesets = tilesets => {
         if (tilesets !== undefined && (!Array.isArray(tilesets) || tilesets.some(tileset =>
           !tileset || typeof tileset.value !== 'string' || !Number.isInteger(tileset.firstgid) ||
@@ -640,6 +778,7 @@ export class EditorScene extends Phaser.Scene {
           !window.confirm('The sector changed while the file was loading. Discard those changes?')) return false;
       level.activeSectors.push(sector);
       this.groupMenu?.close();
+      this.layerSettings?.close();
       this.deselectObject();
       this.clearHistory();
       this.level = level;
@@ -652,6 +791,7 @@ export class EditorScene extends Phaser.Scene {
       this.dirty = false;
       this.timeSinceLastSave = 0;
       this.refreshWorkspace();
+      this.objectWidget?.refresh();
       this.layersWidget?.refresh();
       if (this.tileWorld) this.tileWorld.removeAll(true);
       this.renderedLayers = new Map();
@@ -666,24 +806,41 @@ export class EditorScene extends Phaser.Scene {
     }
   }
 
-  saveLevel(filename = "") {
+  async saveLevel(filename = "") {
     if (!this.sector) return false;
     try {
       this.overlayWidget?.onPointerUp();
       const data = this.sector.getData();
+      const sector = this.sector;
+      const editVersion = this.editVersion;
+      const tilesetPath = this.level?.tileset;
+      const downloadName = filename || this.levelFile || `${data.key || 'sector'}.json`;
+      let outputData = data;
+      if (/(?:tiles\.strf|tiles\.json)$/.test(tilesetPath || '')) {
+        const catalogText = this.cache.text.get('editor:tile-info');
+        if (!catalogText) throw new Error('SuperTux tiles catalog is not loaded');
+        const snapshot = JSON.parse(JSON.stringify(data));
+        outputData = await prepareSectorWithCatalog(snapshot, JSON.parse(catalogText), path =>
+          new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+            image.onerror = () => reject(new Error(`Unable to load tile image: ${path}`));
+            image.src = path;
+          }));
+      }
       const output = {
-        ...(data.data === undefined ? data : { ...data, data: data.tilemaps[0].data }),
-        ...(this.level?.tileset ? { tileset: this.level.tileset } : {})
+        ...(outputData.data === undefined ? outputData : { ...outputData, data: outputData.tilemaps[0].data }),
+        ...(tilesetPath ? { tileset: tilesetPath } : {})
       };
       const blob = new Blob([JSON.stringify(output, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = filename || this.levelFile || `${data.key || 'sector'}.json`;
+      link.download = downloadName;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       this.timeSinceLastSave = 0;
-      this.dirty = false;
+      if (this.sector === sector && this.editVersion === editVersion) this.dirty = false;
       return true;
     } catch (error) {
       console.error('Failed to save sector JSON:', error);
@@ -735,6 +892,7 @@ export class EditorScene extends Phaser.Scene {
       object.onSelected();
     }
     this.selectedObjectControls = [];
+    this.objectWidget?.updateSelection();
   }
 
   /**
@@ -746,6 +904,7 @@ export class EditorScene extends Phaser.Scene {
     }
     this.selectedObject = null;
     this.selectedObjectControls = [];
+    this.objectWidget?.updateSelection();
   }
 
   /**
@@ -765,7 +924,8 @@ export class EditorScene extends Phaser.Scene {
         this.recordLayerChange(this.selectedObject, index, false);
         this.queueLayersRefresh();
       } else {
-        this.sector.removeGameObject(this.selectedObject);
+        console.warn('Deleting sector objects is not available yet');
+        return;
       }
       this.deselectObject();
     }
@@ -864,6 +1024,8 @@ export class EditorScene extends Phaser.Scene {
       throw new RangeError(`Unknown tile tool: ${mode}`);
     }
     this.overlayWidget.onPointerUp();
+    if (this.objectWidget?.find(this.selectedObject)) this.deselectObject();
+    this.activeTool = 'TILE';
     this.toolboxWidget.inputType = 'TILE';
     this.toolboxWidget.selectMode = mode;
     const icons = { DRAW: 'select-mode0', BOX: 'select-mode1', FILL: 'select-mode2',
@@ -871,6 +1033,16 @@ export class EditorScene extends Phaser.Scene {
     this.cursorIcon.setTexture(`editor:${icons[mode]}`);
     this.toolboxWidget.draw();
     this.toolbarWidget.draw();
+  }
+
+  setSelectTool() {
+    this.overlayWidget.onPointerUp();
+    this.penDown = false;
+    this.activeTool = 'SELECT';
+    this.clearTilePreview();
+    this.toolboxWidget.draw();
+    this.toolbarWidget.draw();
+    if (this.input.activePointer) this.updateEditorCursor(this.input.activePointer);
   }
 
   clearHistory() {
@@ -887,12 +1059,146 @@ export class EditorScene extends Phaser.Scene {
     this.toolbarWidget?.draw();
   }
 
+  layerSettingsSnapshot(layer) {
+    return ['name', 'solid', 'depth', 'z-pos', 'zpos', 'data', 'width', 'height',
+      'alpha', 'speed-x', 'speed-y', 'tint', 'draw-target', 'path-ref',
+      'starting-node', 'running'].map(key =>
+      [key, Object.prototype.hasOwnProperty.call(layer, key), layer[key]]);
+  }
+
+  refreshLayerSettings() {
+    const first = this.sector.getTileMaps()[0].data;
+    this.sector.sectorWidth = first[0].length * 32;
+    this.sector.sectorHeight = first.length * 32;
+    this.refreshWorkspace();
+    this.layersWidget?.refresh();
+    this.renderTilemaps();
+  }
+
+  updateLayerSettings(layer, changes) {
+    if (!this.sector?.getTileMaps().includes(layer)) {
+      throw new Error('Cannot edit a layer outside the current sector');
+    }
+    if (typeof changes.name !== 'string' || typeof changes.solid !== 'boolean' ||
+        (changes.depth !== undefined && !Number.isSafeInteger(changes.depth))) {
+      throw new TypeError('Invalid tilemap settings');
+    }
+    const extended = changes.width !== undefined;
+    if (extended) {
+      if (![changes.width, changes.height].every(value => Number.isSafeInteger(value) && value > 0) ||
+          changes.width * changes.height > 1000000 ||
+          ![changes.offsetX, changes.offsetY].every(Number.isSafeInteger)) {
+        throw new RangeError('Width and height must be positive integers (at most 1,000,000 tiles); resize offsets must be integers.');
+      }
+      if (!Array.isArray(changes.tint) || changes.tint.length !== 4 ||
+          ![changes.alpha, ...changes.tint].every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
+          ![changes['speed-x'], changes['speed-y']].every(Number.isFinite) ||
+          !['normal', 'lightmap'].includes(changes['draw-target']) ||
+          typeof changes['path-ref'] !== 'string' || typeof changes.running !== 'boolean' ||
+          !Number.isSafeInteger(changes['starting-node']) || changes['starting-node'] < 0) {
+        throw new TypeError('Alpha and tint must be between 0 and 1; speeds must be numbers, draw target normal or lightmap, and starting node a non-negative integer.');
+      }
+    }
+    const before = this.layerSettingsSnapshot(layer);
+    if (changes.name !== (layer.name ?? '')) layer.name = changes.name;
+    if (changes.solid !== !!layer.solid) layer.solid = changes.solid;
+    if (changes.depth !== undefined && changes.depth !== (layer.depth ?? layer['z-pos'] ?? layer.zpos ?? 0)) {
+      layer.depth = changes.depth;
+      if (Object.prototype.hasOwnProperty.call(layer, 'z-pos')) layer['z-pos'] = changes.depth;
+      if (Object.prototype.hasOwnProperty.call(layer, 'zpos')) layer.zpos = changes.depth;
+    }
+    if (extended) {
+      const oldWidth = layer.data[0].length;
+      const oldHeight = layer.data.length;
+      if (changes.width !== oldWidth || changes.height !== oldHeight || changes.offsetX || changes.offsetY) {
+        const data = Array.from({ length: changes.height }, () => Array(changes.width).fill(0));
+        for (let y = 0; y < oldHeight; y++) {
+          for (let x = 0; x < oldWidth; x++) {
+            const nx = x + changes.offsetX;
+            const ny = y + changes.offsetY;
+            if (nx >= 0 && nx < changes.width && ny >= 0 && ny < changes.height &&
+                (changes.offsetX <= 0 || x < changes.width) &&
+                (changes.offsetY <= 0 || y < changes.height)) data[ny][nx] = layer.data[y][x];
+          }
+        }
+        layer.data = data;
+        if (Object.prototype.hasOwnProperty.call(layer, 'width')) layer.width = changes.width;
+        if (Object.prototype.hasOwnProperty.call(layer, 'height')) layer.height = changes.height;
+      }
+      const defaults = {
+        alpha: 1, 'speed-x': layer.speed ?? 1,
+        'speed-y': layer['speed-x'] === undefined ? (layer.speed ?? 1) : 1,
+        'draw-target': 'normal', 'path-ref': '', 'starting-node': 0, running: false
+      };
+      const preserveLegacySpeedY = layer['speed-x'] === undefined && layer['speed-y'] === undefined &&
+        changes['speed-x'] !== defaults['speed-x'] && changes['speed-y'] === defaults['speed-y'] &&
+        changes['speed-y'] !== 1;
+      for (const [key, fallback] of Object.entries(defaults)) {
+        if (changes[key] !== (layer[key] ?? fallback)) layer[key] = changes[key];
+      }
+      if (preserveLegacySpeedY) layer['speed-y'] = changes['speed-y'];
+      const tint = layer.tint ?? [1, 1, 1, 1];
+      if (changes.tint.some((value, index) => value !== (tint[index] ?? 1))) {
+        layer.tint = changes.tint.slice();
+      }
+    }
+    const after = this.layerSettingsSnapshot(layer);
+    if (before.every((entry, index) => entry[1] === after[index][1] && entry[2] === after[index][2])) return;
+    this.undoStack.push({ type: 'layer-settings', sector: this.sector, layer, before, after });
+    this.redoStack = [];
+    this.dirty = true;
+    this.editVersion++;
+    this.refreshLayerSettings();
+    this.toolbarWidget?.draw();
+  }
+
+  applyLayerSettings(change, undo) {
+    const expected = undo ? change.after : change.before;
+    const current = this.layerSettingsSnapshot(change.layer);
+    if (change.sector !== this.sector || !this.sector.getTileMaps().includes(change.layer) ||
+        current.some((entry, index) => entry[1] !== expected[index][1] || entry[2] !== expected[index][2])) {
+      console.error('Cannot apply layer settings because the sector has changed');
+      return false;
+    }
+    for (const [key, exists, value] of (undo ? change.before : change.after)) {
+      if (exists) change.layer[key] = value;
+      else delete change.layer[key];
+    }
+    this.refreshLayerSettings();
+    return true;
+  }
+
   recordTileChanges(sector, layer, changes) {
     this.undoStack.push({ type: 'tiles', sector, layer, changes });
     this.redoStack = [];
     this.dirty = true;
     this.editVersion++;
     this.toolbarWidget?.draw();
+  }
+
+  recordObjectMove(sector, entry, before, after) {
+    this.undoStack.push({ type: 'object-move', sector, entry, before, after });
+    this.redoStack = [];
+    this.dirty = true;
+    this.editVersion++;
+    this.toolbarWidget?.draw();
+  }
+
+  applyObjectMove(change, undo) {
+    const expected = undo ? change.after : change.before;
+    const position = change.entry.position;
+    if (change.sector !== this.sector || !this.objectWidget.contains(change.entry) ||
+        !Object.is(position.x, expected.x) || !Object.is(position.y, expected.y) ||
+        !Object.is(position.realY, expected.realY)) {
+      console.error('Cannot apply object movement because the sector has changed');
+      return false;
+    }
+    const target = undo ? change.before : change.after;
+    position.x = target.x;
+    position.y = target.y;
+    if (target.realY !== undefined) position.realY = target.realY;
+    this.objectWidget.updatePosition(change.entry);
+    return true;
   }
 
   applyTileChange(change, undo) {
@@ -939,7 +1245,9 @@ export class EditorScene extends Phaser.Scene {
     const change = this.undoStack[this.undoStack.length - 1];
     if (!change || !(change.type === 'tiles'
       ? this.applyTileChange(change, true)
-      : this.applyLayerChange(change, !change.added, !change.added))) return;
+      : change.type === 'layer-settings' ? this.applyLayerSettings(change, true)
+        : change.type === 'object-move' ? this.applyObjectMove(change, true)
+        : this.applyLayerChange(change, !change.added, !change.added))) return;
     this.undoStack.pop();
     this.redoStack.push(change);
     this.dirty = true;
@@ -952,7 +1260,9 @@ export class EditorScene extends Phaser.Scene {
     const change = this.redoStack[this.redoStack.length - 1];
     if (!change || !(change.type === 'tiles'
       ? this.applyTileChange(change, false)
-      : this.applyLayerChange(change, change.added, false))) return;
+      : change.type === 'layer-settings' ? this.applyLayerSettings(change, false)
+        : change.type === 'object-move' ? this.applyObjectMove(change, false)
+        : this.applyLayerChange(change, change.added, false))) return;
     this.redoStack.pop();
     this.undoStack.push(change);
     this.dirty = true;
@@ -964,6 +1274,10 @@ export class EditorScene extends Phaser.Scene {
    * Handle escape key press
    */
   onEscapePress() {
+    if (this.overlayWidget?.objectDrag) {
+      this.overlayWidget.cancelObjectDrag();
+      this.penDown = false;
+    }
     this.deselectObject();
   }
 
@@ -1044,6 +1358,7 @@ export class EditorScene extends Phaser.Scene {
 
     // Update camera
     this.updateCamera(dt);
+    if (this.previewPointer) this.updateTilePreview(this.previewPointer);
   }
 
   updateAutosave(dt) {
@@ -1102,7 +1417,8 @@ export class EditorScene extends Phaser.Scene {
   }
 
   updateCamera(dt) {
-    if (this.enabled && this.cameraKeys && !this.groupMenu?.isOpen) {
+    if (this.enabled && this.cameraKeys && !this.groupMenu?.isOpen &&
+        !this.layerSettings?.isOpen && !this.layersWidget?.addMenuOpen) {
       const keys = this.cameraKeys;
       const useWasd = !this.ctrlPressed && !this.altPressed;
       const speed = this.ctrlPressed ? 0.5 : this.rightShiftPressed ? 3 : 1;
@@ -1227,7 +1543,7 @@ export class EditorScene extends Phaser.Scene {
       x: this.mousePos.x + 12,
       y: this.mousePos.y - 28,
       text: "T",
-      style: { fontSize: '16px', fill: '#ffcc99' }
+      style: supertuxTextStyle({ fontSize: '16px', fill: '#ffcc99' })
     });
 
     this.testIcon.setPosition(this.mousePos.x - 16, this.mousePos.y - 16);
@@ -1242,7 +1558,10 @@ export class EditorScene extends Phaser.Scene {
       x: 16,
       y: this.SCREEN_HEIGHT - 64,
       text: "Draggables are hidden. Press Ctrl+H to show.",
-      style: { fontSize: '14px', fill: `rgba(255, 255, 153, ${alpha})` }
+      style: supertuxTextStyle({
+        fontSize: '14px',
+        fill: `rgba(255, 255, 153, ${alpha})`
+      })
     });
   }
 
