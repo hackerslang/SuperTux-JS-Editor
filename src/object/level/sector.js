@@ -121,13 +121,21 @@ export class Sector {
     }
 
     getBackgrounds() {
+        const backgrounds = this.sectorData.backgrounds ?? [];
         if (this.sectorData.backgroundImage !== undefined) {
-            return [{ image: this.sectorData.backgroundImage }];
+            this.legacyBackground ??= { image: this.sectorData.backgroundImage };
+            return [this.legacyBackground, ...backgrounds];
         } else if (this.sectorData.background !== undefined) {
-            return [{ image: this.sectorData.background }];
+            this.legacyBackground ??= { image: this.sectorData.background };
+            return [this.legacyBackground, ...backgrounds];
         }
 
-        return this.sectorData.backgrounds;
+        return backgrounds;
+    }
+
+    getGradients() {
+        const gradients = this.sectorData.gradients ?? [];
+        return this.sectorData.gradient ? [this.sectorData.gradient, ...gradients] : gradients;
     }
 
     getBackgroundImageScale() {

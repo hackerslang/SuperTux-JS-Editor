@@ -35,6 +35,6 @@ export function parseObjectGroups(source) {
         };
       });
       if (typeof label !== 'string' || !objects.length) throw new Error('Invalid object group');
-      return { name: label, tiles: objects };
+      return { name: label, collection: label === 'Enemies' || label === 'Bosses' ? 'creatures' : 'objects', tiles: objects };
     });
 }

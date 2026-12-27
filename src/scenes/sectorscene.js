@@ -46,7 +46,9 @@ import { Bullet, BonusType } from '../object/bullet.js';
 import { SecretArea } from '../object/secret_area.js';
 import { Util } from '../common/util.js';
 import { TuxCamera } from '../object/ui/camera.js';
-import { Alignment, BackGround } from '../object/background.js';
+import { BackGround } from '../object/background.js';
+import { backgroundConfig, createGradientLayer } from '../object/visual_layers.js';
+import { createWeatherLayer, preloadWeather } from '../object/weather_layers.js';
 import { InvisibleBlock } from '../object/blocks/invisibleblock.js';
 
 export var currentSceneKey = "";
@@ -406,6 +408,7 @@ export class SectorScene extends Phaser.Scene {
     }
     
     preload() {
+        preloadWeather(this);
         this.leanTuxLoaded = false;
         this.levelIntroHasEnded = false;
         this.readyToPlay = false;
@@ -580,6 +583,7 @@ export class SectorScene extends Phaser.Scene {
 
             this.createGradientBackground();
             this.createBackgrounds();
+            this.createWeatherLayers();
             this.makeAnimations();
 
             this.parseAntarcticWater();
@@ -1031,6 +1035,7 @@ export class SectorScene extends Phaser.Scene {
             this.objects = [];
         }
 
+        const unsupportedObjects = new Set();
         for (var i = 0; i < this.objects.length; i++) {
             var object = this.objects[i];
             if (object.name.startsWith("smallSnowRock")) {
@@ -1055,8 +1060,11 @@ export class SectorScene extends Phaser.Scene {
                     y: object.position.y * 32,
                     depth: object.depth || 2
                 });
+            } else {
+                unsupportedObjects.add(object.name);
             }
         }
+        for (const name of unsupportedObjects) console.warn(`Gameplay object is not implemented: ${name}`);
     }
 
     addObject(config) {
@@ -1112,6 +1120,7 @@ export class SectorScene extends Phaser.Scene {
             }
         }
 
+        const unsupportedCreatures = new Set();
         for (var i = 0; i < this.creatures.length; i++) {
             var creature = this.creatures[i];
             var creatureObject = undefined;
@@ -1134,6 +1143,7 @@ export class SectorScene extends Phaser.Scene {
                     break;
 
                 case "flying-snowball":
+                case "flyingsnowball":
                     creatureObject = new FlyingSnowBall({
                         id: enemyId,
                         scene: this,
@@ -1148,6 +1158,7 @@ export class SectorScene extends Phaser.Scene {
                     break;
 
                 case "iceblock":
+                case "mriceblock":
                     creatureObject = new MrIceBlock({
                         id: enemyId,
                         scene: this,
@@ -1235,8 +1246,10 @@ export class SectorScene extends Phaser.Scene {
                     break;
             }
 
+            if (!creatureObject) unsupportedCreatures.add(creature.name);
             this.addCreature(creatureObject);
         }
+        for (const name of unsupportedCreatures) console.warn(`Gameplay creature is not implemented: ${name}`);
 
         if (this.sector.sectorData.key == GameSession.session.sectorKey) {
             if (GameSession.session.enemiesPositions != null && GameSession.session.enemiesPositions.length > 0) {
@@ -1439,23 +1452,9 @@ export class SectorScene extends Phaser.Scene {
 
     createBackgrounds() {
         const backgrounds = this.sector.getBackgrounds() || [];
-        const alignments = {
-            left: Alignment.LEFT_ALIGNMENT,
-            right: Alignment.RIGHT_ALIGNMENT,
-            top: Alignment.TOP_ALIGNMENT,
-            bottom: Alignment.BOTTOM_ALIGNMENT
-        };
-
         for (const background of backgrounds) {
             var backgroundObject = new BackGround({
-                color: 0xffffff,
-                alignment: alignments[background.alignment] ?? Alignment.NO_ALIGNMENT,
-                scrollSpeed: background.scrollspeedx,
-                speed: background.speed,
-                imageTop: background.imagetop,
-                image: background.image,
-                imageBottom: background.imagebottom,
-                depth: background.zpos ?? background['z-pos'],
+                ...backgroundConfig(background),
                 scene: this
             });
 
@@ -1464,32 +1463,23 @@ export class SectorScene extends Phaser.Scene {
     }
 
     createGradientBackground() {
-        const gradient = this.sector.sectorData.gradient;
-        if (!gradient) {
-            return;
-        }
-
-        const key = 'gradient-' + Phaser.Utils.String.UUID();
-        const texture = this.textures.createCanvas(key, 1, 256);
-        const context = texture.getContext();
-        const fill = context.createLinearGradient(0, 0, 0, 256);
-        fill.addColorStop(0, '#' + Number(gradient.topcolor).toString(16).padStart(6, '0'));
-        fill.addColorStop(1, '#' + Number(gradient.bottomcolor).toString(16).padStart(6, '0'));
-        context.fillStyle = fill;
-        context.fillRect(0, 0, 1, 256);
-        texture.refresh();
-
-        const background = this.add.image(0, 0, key)
-            .setOrigin(0, 0)
-            .setScrollFactor(0)
-            .setDepth(Number.NEGATIVE_INFINITY);
-        const resize = size => background.setDisplaySize(size.width, size.height);
-        resize(this.scale.gameSize);
-        this.scale.on('resize', resize);
+        const gradients = this.sector.getGradients().map(layer =>
+            createGradientLayer(this, this.sector, layer));
+        const update = () => gradients.forEach(gradient => gradient.update());
+        this.events.on('postupdate', update);
         this.events.once('shutdown', () => {
-            this.scale.off('resize', resize);
-            background.destroy();
-            this.textures.remove(key);
+            this.events.off('postupdate', update);
+            gradients.forEach(gradient => gradient.destroy());
+        });
+    }
+
+    createWeatherLayers() {
+        const layers = (this.sector.getData().weatherLayers ?? []).map(layer => createWeatherLayer(this, layer));
+        const update = (time, delta) => layers.forEach(layer => layer.update(delta / 1000));
+        this.events.on('postupdate', update);
+        this.events.once('shutdown', () => {
+            this.events.off('postupdate', update);
+            layers.forEach(layer => layer.destroy());
         });
     }
 
@@ -1633,7 +1623,8 @@ export class SectorScene extends Phaser.Scene {
     loadBackgroundImages(backgroundImages) {
         const queued = new Set();
         for (const background of backgroundImages || []) {
-            for (const image of [background.image, background.imagetop, background.imagebottom]) {
+            const config = backgroundConfig(background);
+            for (const image of [config.image, config.imageTop, config.imageBottom]) {
                 if (!image) {
                     continue;
                 }
@@ -2150,7 +2141,6 @@ export class SectorScene extends Phaser.Scene {
         this.forceUpdateSprites(this.blocks, time, delta);
         this.forceUpdateSprites(this.powerUps, time, delta);
         this.forceUpdateSprites(this.bullets, time, delta);
-        this.forceUpdateSprites(this.backgrounds, time, delta);
 
         this.collisionSystem.update(time, delta);
         for (const secretArea of this.secretAreas) {

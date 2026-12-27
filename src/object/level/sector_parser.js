@@ -1,4 +1,5 @@
 import { Sector } from './sector.js';
+import { validateWeather, WEATHER_DEFAULTS } from '../weather_layers.js';
 
 export class SectorParser {
     static fromNothing(level, name = 'main') {
@@ -49,6 +50,17 @@ export class SectorParser {
                 !Array.isArray(rows[0]) || rows[0].length === 0 ||
                 rows.some(row => !Array.isArray(row) || row.length !== rows[0].length)) {
                 throw new TypeError(`Sector tilemap ${index} must contain a non-empty rectangular tile grid`);
+            }
+        }
+
+        if (data.weatherLayers !== undefined) {
+            if (!Array.isArray(data.weatherLayers)) throw new TypeError('Sector weatherLayers must be an array');
+            for (const layer of data.weatherLayers) {
+                if (!layer || typeof layer !== 'object' || Array.isArray(layer) ||
+                    !Object.hasOwn(WEATHER_DEFAULTS, layer.type)) {
+                    throw new TypeError('Sector contains an unknown weather layer');
+                }
+                validateWeather({ ...WEATHER_DEFAULTS[layer.type], ...layer });
             }
         }
 

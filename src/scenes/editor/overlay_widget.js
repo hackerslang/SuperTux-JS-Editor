@@ -29,6 +29,20 @@ export class EditorOverlayWidget {
   onPointerDown(pointer) {
     if (pointer.event && pointer.event.button !== 0) return;
     const scene = this.editorScene;
+    if (scene.activeTool === 'OBJECT') {
+      const world = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      if (world.x < 0 || world.y < 0 ||
+          world.x >= scene.sector.sectorWidth || world.y >= scene.sector.sectorHeight) return;
+      try {
+        scene.placeCatalogObject(scene.toolboxWidget.getObjectPlacement(),
+          Math.floor(world.x / 32), Math.floor(world.y / 32));
+      } catch (error) {
+        if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
+        console.error('Cannot place object:', error);
+        window.alert(`Cannot place object: ${error.message}`);
+      }
+      return;
+    }
     if (scene.activeTool === 'SELECT') {
       const world = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
       const entry = scene.objectWidget.at(world);

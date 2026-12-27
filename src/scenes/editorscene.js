@@ -11,12 +11,16 @@ import { EditorGroupMenu } from './editor/group_menu.js';
 import { EditorLayersWidget } from './editor/layers_widget.js';
 import { EditorOverlayWidget } from './editor/overlay_widget.js';
 import { EditorObjectWidget } from './editor/object_widget.js';
+import { preloadCreatureSprites } from './editor/creature_previews.js';
 import { EditorToolbarWidget } from './editor/toolbar_widget.js';
 import { LayerSettingsMenu } from './editor/layer_settings_menu.js';
 import { supertuxTextStyle } from './editor/editor_text.js';
 import { prepareSectorWithCatalog, restoreCatalogTileIds } from '../object/level/tileset_catalog.js';
 import { Cursor } from '../object/ui/cursor.js';
 import { Timer } from '../object/timer.js';
+import { BackGround } from '../object/background.js';
+import { backgroundConfig, createGradientLayer } from '../object/visual_layers.js';
+import { createWeatherLayer, preloadWeather, validateWeather, WEATHER_DEFAULTS } from '../object/weather_layers.js';
 
 export class EditorScene extends Phaser.Scene {
   constructor(config) {
@@ -124,6 +128,8 @@ export class EditorScene extends Phaser.Scene {
   }
 
   preload() {
+    preloadWeather(this);
+    preloadCreatureSprites(this);
     this.load.text('editor:object-info', './assets/images/editor/objects.stoi');
     this.load.text('editor:tile-info', './assets/images/tiles.json');
     for (const name of [
@@ -190,6 +196,7 @@ export class EditorScene extends Phaser.Scene {
     camera.ignore(this.cursorIcon);
     this.events.once('shutdown', () => {
       this.layerSettings.close();
+      this.destroyVisualLayers();
       this.cursor.destroy();
     });
 
@@ -209,7 +216,8 @@ export class EditorScene extends Phaser.Scene {
 
     const width = this.sector.sectorWidth;
     const height = this.sector.sectorHeight;
-    const showDefaultBackground = this.sector === this.defaultSector;
+    const showDefaultBackground = this.sector === this.defaultSector &&
+      !this.sector.getBackgrounds().length && !this.sector.getGradients().length;
     this.backdrop.clear();
     if (showDefaultBackground) {
       this.backdrop.fillGradientStyle(0x80b3ff, 0x80b3ff, 0xffffff, 0xffffff);
@@ -241,6 +249,7 @@ export class EditorScene extends Phaser.Scene {
 
   renderTilemaps() {
     if (!this.tileWorld || !this.sector || !this.toolboxWidget) return;
+    this.destroyVisualLayers();
     this.tileWorld.removeAll(true);
     this.renderedLayers = new Map();
     const tilemaps = this.sector.getTileMaps().slice().sort((a, b) =>
@@ -252,6 +261,7 @@ export class EditorScene extends Phaser.Scene {
         for (const tile of group.tiles) if (tile.id) lookup.set(tile.id, tile);
       }
       const rendered = { container: this.add.container(0, 0), lookup, sprites: new Map() };
+      rendered.container.setDepth(layer.depth ?? layer['z-pos'] ?? layer.zpos ?? 0);
       const tint = layer.tint;
       const tintAlpha = Array.isArray(tint) && Number.isFinite(tint[3]) ? tint[3] : 1;
       rendered.container.setAlpha((layer.alpha ?? 1) * tintAlpha);
@@ -263,6 +273,60 @@ export class EditorScene extends Phaser.Scene {
         }
       }
     }
+    this.renderVisualLayers();
+  }
+
+  destroyVisualLayers() {
+    for (const layer of this.visualLayers ?? []) layer.destroy();
+    this.visualLayers = [];
+  }
+
+  refreshVisualLayers() {
+    this.refreshWorkspace();
+    this.renderTilemaps();
+  }
+
+  renderVisualLayers() {
+    const sector = this.sector;
+    for (const layer of sector.getData().weatherLayers ?? []) {
+      this.visualLayers.push(createWeatherLayer(this, layer, this.tileWorld));
+    }
+    for (const gradient of sector.getGradients()) {
+      this.visualLayers.push(createGradientLayer(this, sector, gradient, this.tileWorld));
+    }
+    this.visualImageLoads ??= new Map();
+    for (const background of sector.getBackgrounds()) {
+      const config = backgroundConfig(background);
+      const paths = [config.image, config.imageTop, config.imageBottom].filter(Boolean);
+      const imageKey = path => `editor:background:${path}`;
+      let ready = true;
+      for (const path of paths) {
+        const key = imageKey(path);
+        if (this.textures.exists(key)) continue;
+        ready = false;
+        if (!this.visualImageLoads.has(key)) {
+          this.visualImageLoads.set(key, 'loading');
+          const image = new Image();
+          image.onload = () => {
+            if (!this.textures.exists(key)) this.textures.addImage(key, image);
+            this.visualImageLoads.set(key, 'loaded');
+            if (this.sector === sector && this.tileWorld?.scene) this.refreshVisualLayers();
+          };
+          image.onerror = () => {
+            this.visualImageLoads.set(key, 'failed');
+            console.error(`Unable to load background image: ${path}`);
+            window.alert(`Unable to load background image: ${path}`);
+          };
+          image.src = path;
+        }
+      }
+      if (ready && config.image) {
+        this.visualLayers.push(new BackGround({
+          ...config, scene: this, sector, container: this.tileWorld, imageKey
+        }));
+      }
+    }
+    if (this.visualLayers.length) this.tileWorld.sort('depth');
   }
 
   renderTileCell(layer, rendered, x, y) {
@@ -518,7 +582,7 @@ export class EditorScene extends Phaser.Scene {
     const x = pointer.x - Math.max(0, toolbox.width - toolbox.panelWidth);
     const groupAction = toolbox.contains(pointer) && pointer.y < toolbox.top + 64;
     const toolAction = toolbox.contains(pointer) && pointer.y >= toolbox.top + 64 &&
-      pointer.y < toolbox.paletteTop && (x < 64 || x >= 96);
+      pointer.y < toolbox.paletteTop && ((x < 64 && toolbox.inputType === 'TILE') || x >= 96);
     const objectAction = this.activeTool === 'SELECT' && !toolbox.contains(pointer) &&
       !this.toolbarWidget.contains(pointer) && !this.layersWidget.contains(pointer) &&
       !!this.objectWidget.at(camera.getWorldPoint(pointer.x, pointer.y));
@@ -796,6 +860,7 @@ export class EditorScene extends Phaser.Scene {
       if (this.tileWorld) this.tileWorld.removeAll(true);
       this.renderedLayers = new Map();
       this.toolboxWidget?.refresh();
+      this.renderTilemaps();
       this.keepCameraInBounds();
       return true;
     } catch (error) {
@@ -1019,6 +1084,22 @@ export class EditorScene extends Phaser.Scene {
     this.refreshWorkspace();
   }
 
+  toggleTileObjectMode() {
+    this.overlayWidget.onPointerUp();
+    this.penDown = false;
+    const type = this.toolboxWidget.inputType === 'TILE' ? 'OBJECT' : 'TILE';
+    this.toolboxWidget.setInputType(type);
+    this.onPaletteModeChange(type);
+  }
+
+  onPaletteModeChange(type) {
+    if (type === 'OBJECT') this.setSelectTool();
+    else if (type === 'TILE') this.setTileTool(this.toolboxWidget.selectMode);
+    else throw new RangeError(`Unknown palette mode: ${type}`);
+    this.penDown = false;
+    if (this.input?.activePointer) this.updateEditorCursor(this.input.activePointer);
+  }
+
   setTileTool(mode) {
     if (!['DRAW', 'ERASE', 'BOX', 'FILL', 'REPLACE'].includes(mode)) {
       throw new RangeError(`Unknown tile tool: ${mode}`);
@@ -1045,18 +1126,129 @@ export class EditorScene extends Phaser.Scene {
     if (this.input.activePointer) this.updateEditorCursor(this.input.activePointer);
   }
 
+  setObjectTool() {
+    this.overlayWidget.onPointerUp();
+    this.penDown = false;
+    this.activeTool = 'OBJECT';
+    this.deselectObject();
+    this.clearTilePreview();
+    this.toolboxWidget.draw();
+    this.toolbarWidget.draw();
+    if (this.input.activePointer) this.updateEditorCursor(this.input.activePointer);
+  }
+
   clearHistory() {
     this.undoStack = [];
     this.redoStack = [];
     this.toolbarWidget?.draw();
   }
 
-  recordLayerChange(layer, index, added) {
-    this.undoStack.push({ sector: this.sector, layer, index, added });
+  recordLayerChange(layer, index, added, collection = 'tilemaps') {
+    this.undoStack.push({ sector: this.sector, layer, index, added, collection });
     this.redoStack = [];
     this.dirty = true;
     this.editVersion++;
     this.toolbarWidget?.draw();
+  }
+
+  materializeVisualLayer(layer, type) {
+    const data = this.sector.getData();
+    const key = type === 'gradient' ? 'gradients' : type === 'weather' ? 'weatherLayers' : 'backgrounds';
+    const layers = data[key] ?? (data[key] = []);
+    if (layers.includes(layer)) return layers;
+    if (type === 'gradient' && data.gradient === layer) {
+      delete data.gradient;
+    } else if (type === 'background' && this.sector.legacyBackground === layer) {
+      delete data.backgroundImage;
+      delete data.background;
+      this.sector.legacyBackground = null;
+    } else {
+      throw new TypeError('Cannot edit a layer outside the current sector');
+    }
+    layers.unshift(layer);
+    return layers;
+  }
+
+  updateVisualLayerSettings(layer, type, changes) {
+    const layers = type === 'gradient' ? this.sector.getGradients() :
+      type === 'weather' ? this.sector.getData().weatherLayers ?? [] : this.sector.getBackgrounds();
+    if (!layers.includes(layer)) throw new TypeError('Cannot edit a layer outside the current sector');
+    if (type === 'weather') {
+      const before = { ...layer };
+      const after = { ...layer, ...changes };
+      validateWeather({ ...WEATHER_DEFAULTS[layer.type], ...after });
+      if (JSON.stringify(before) === JSON.stringify(after)) return;
+      Object.assign(layer, after);
+      this.undoStack.push({ type: 'visual-settings', sector: this.sector, layer, layerType: type, before, after });
+      this.redoStack = [];
+      this.dirty = true;
+      this.editVersion++;
+      this.layersWidget?.refresh();
+      this.refreshVisualLayers();
+      this.toolbarWidget?.draw();
+      return;
+    }
+    if (!Number.isSafeInteger(changes['z-pos'])) throw new TypeError('Z-pos must be an integer.');
+    if (!['normal', 'lightmap'].includes(changes.target) ||
+        !['blend', 'add', 'mod', 'none'].includes(changes.blend)) {
+      throw new TypeError('Draw target must be normal or lightmap; blend must be blend, add, mod or none.');
+    }
+    if (type === 'gradient') {
+      if (!['vertical', 'horizontal', 'vertical_sector', 'horizontal_sector'].includes(changes.direction) ||
+          ![changes.top_color, changes.bottom_color].every(color => Array.isArray(color) && color.length === 4 &&
+            color.every(value => Number.isFinite(value) && value >= 0 && value <= 1))) {
+        throw new TypeError('Choose a valid direction and enter four colour values between 0 and 1.');
+      }
+    } else if (!changes.image || !['none', 'left', 'right', 'top', 'bottom'].includes(changes.alignment) ||
+        !Array.isArray(changes.color) || changes.color.length !== 4 ||
+        !changes.color.every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
+        !['speed-x', 'speed-y', 'scroll-speed-x', 'scroll-speed-y', 'scroll-offset-x', 'scroll-offset-y']
+          .every(key => Number.isFinite(changes[key]))) {
+      throw new TypeError('An image path, valid alignment, RGBA values between 0 and 1, and numeric speeds and offsets are required.');
+    }
+    const before = { ...layer };
+    const after = { ...layer, ...changes };
+    delete after.depth;
+    delete after.zpos;
+    if (type === 'background') {
+      delete after.x;
+      delete after.y;
+    }
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.materializeVisualLayer(layer, type);
+    for (const key of Object.keys(layer)) delete layer[key];
+    Object.assign(layer, after);
+    this.undoStack.push({ type: 'visual-settings', sector: this.sector, layer, layerType: type, before, after });
+    this.redoStack = [];
+    this.dirty = true;
+    this.editVersion++;
+    this.layersWidget?.refresh();
+    this.refreshVisualLayers();
+    this.toolbarWidget?.draw();
+  }
+
+  applyVisualSettings(change, undo) {
+    const layers = change.layerType === 'gradient' ? this.sector.getGradients() :
+      change.layerType === 'weather' ? this.sector.getData().weatherLayers ?? [] : this.sector.getBackgrounds();
+    if (change.sector !== this.sector || !layers.includes(change.layer) ||
+        JSON.stringify(change.layer) !== JSON.stringify(undo ? change.after : change.before)) {
+      console.error('Cannot apply visual layer settings because the sector has changed');
+      return false;
+    }
+    for (const key of Object.keys(change.layer)) delete change.layer[key];
+    Object.assign(change.layer, undo ? change.before : change.after);
+    this.layersWidget?.refresh();
+    this.refreshVisualLayers();
+    return true;
+  }
+
+  removeVisualLayer(layer, type) {
+    const layers = this.materializeVisualLayer(layer, type);
+    const index = layers.indexOf(layer);
+    layers.splice(index, 1);
+    this.recordLayerChange(layer, index, false, type === 'gradient' ? 'gradients' : type === 'weather' ? 'weatherLayers' : 'backgrounds');
+    this.layersWidget?.refresh();
+    this.refreshVisualLayers();
   }
 
   layerSettingsSnapshot(layer) {
@@ -1184,6 +1376,64 @@ export class EditorScene extends Phaser.Scene {
     this.toolbarWidget?.draw();
   }
 
+  placeCatalogObject(selection, x, y) {
+    if (!selection || !['objects', 'creatures'].includes(selection.collection) ||
+        typeof selection.name !== 'string' || !selection.name) {
+      throw new TypeError('Select an object from the catalog first.');
+    }
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 ||
+        x * 32 >= this.sector.sectorWidth || y * 32 >= this.sector.sectorHeight) {
+      throw new RangeError('Object position is outside the sector.');
+    }
+    const data = this.sector.getData();
+    const createdCollection = data[selection.collection] === undefined;
+    if (createdCollection) data[selection.collection] = [];
+    const collection = data[selection.collection];
+    if (!Array.isArray(collection)) throw new TypeError(`Sector ${selection.collection} must be an array.`);
+    const position = selection.collection === 'creatures' ? { x, y, realY: y } : { x, y };
+    const object = selection.collection === 'creatures'
+      ? { name: selection.name, direction: 'left', position }
+      : { name: selection.name, position };
+    const index = collection.length;
+    collection.push(object);
+    this.undoStack.push({ type: 'object-add', sector: this.sector, collection: selection.collection,
+      list: collection, object, index, createdCollection });
+    this.redoStack = [];
+    this.dirty = true;
+    this.editVersion++;
+    this.objectWidget.refresh();
+    this.toolbarWidget?.draw();
+    return object;
+  }
+
+  applyObjectAdd(change, undo) {
+    if (change.sector !== this.sector) {
+      console.error('Cannot apply object placement to a different sector');
+      return false;
+    }
+    const data = this.sector.getData();
+    const current = data[change.collection];
+    if (undo) {
+      if (current !== change.list || current[change.index] !== change.object) {
+        console.error('Cannot undo object placement because the sector has changed');
+        return false;
+      }
+      current.splice(change.index, 1);
+      if (this.selectedObject === change.object) this.deselectObject();
+      if (change.createdCollection && current.length === 0) delete data[change.collection];
+    } else {
+      if ((current !== change.list && !(change.createdCollection && current === undefined)) ||
+          change.list.includes(change.object) || change.index > change.list.length) {
+        console.error('Cannot redo object placement because the sector has changed');
+        return false;
+      }
+      if (current === undefined) data[change.collection] = change.list;
+      change.list.splice(change.index, 0, change.object);
+    }
+    this.objectWidget.refresh();
+    return true;
+  }
+
   applyObjectMove(change, undo) {
     const expected = undo ? change.after : change.before;
     const position = change.entry.position;
@@ -1220,23 +1470,25 @@ export class EditorScene extends Phaser.Scene {
       console.error('Cannot apply a layer change to a different sector');
       return false;
     }
-    const tilemaps = this.sector.getTileMaps();
-    const currentIndex = tilemaps.indexOf(change.layer);
-    if ((present && (currentIndex !== -1 || change.index > tilemaps.length)) ||
-        (!present && (currentIndex === -1 || tilemaps.length <= 1))) {
+    const collection = change.collection ?? 'tilemaps';
+    const layers = collection === 'tilemaps' ? this.sector.getTileMaps() : this.sector.getData()[collection];
+    const currentIndex = layers.indexOf(change.layer);
+    if ((present && (currentIndex !== -1 || change.index > layers.length)) ||
+        (!present && (currentIndex === -1 || (collection === 'tilemaps' && layers.length <= 1)))) {
       console.error('Cannot apply a layer change because the sector has changed');
       return false;
     }
     if (present) {
-      tilemaps.splice(change.index, 0, change.layer);
+      layers.splice(change.index, 0, change.layer);
     } else {
-      tilemaps.splice(currentIndex, 1);
+      layers.splice(currentIndex, 1);
       if (this.selectedObject === change.layer) this.deselectObject();
     }
     this.layersWidget.refresh();
     this.toolboxWidget.refresh();
+    this.refreshWorkspace();
     this.renderTilemaps();
-    if (selectRestored) this.layersWidget.selectLayer(change.layer);
+    if (selectRestored && collection === 'tilemaps') this.layersWidget.selectLayer(change.layer);
     return true;
   }
 
@@ -1246,6 +1498,8 @@ export class EditorScene extends Phaser.Scene {
     if (!change || !(change.type === 'tiles'
       ? this.applyTileChange(change, true)
       : change.type === 'layer-settings' ? this.applyLayerSettings(change, true)
+        : change.type === 'visual-settings' ? this.applyVisualSettings(change, true)
+        : change.type === 'object-add' ? this.applyObjectAdd(change, true)
         : change.type === 'object-move' ? this.applyObjectMove(change, true)
         : this.applyLayerChange(change, !change.added, !change.added))) return;
     this.undoStack.pop();
@@ -1261,6 +1515,8 @@ export class EditorScene extends Phaser.Scene {
     if (!change || !(change.type === 'tiles'
       ? this.applyTileChange(change, false)
       : change.type === 'layer-settings' ? this.applyLayerSettings(change, false)
+        : change.type === 'visual-settings' ? this.applyVisualSettings(change, false)
+        : change.type === 'object-add' ? this.applyObjectAdd(change, false)
         : change.type === 'object-move' ? this.applyObjectMove(change, false)
         : this.applyLayerChange(change, change.added, false))) return;
     this.redoStack.pop();
@@ -1358,6 +1614,9 @@ export class EditorScene extends Phaser.Scene {
 
     // Update camera
     this.updateCamera(dt);
+    for (const layer of this.visualLayers ?? []) {
+      if (!(layer instanceof BackGround)) layer.update(dt);
+    }
     if (this.previewPointer) this.updateTilePreview(this.previewPointer);
   }
 

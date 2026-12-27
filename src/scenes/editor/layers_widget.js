@@ -3,16 +3,17 @@
  * Sector tilemaps are data objects rather than Phaser game objects.
  */
 import { supertuxTextStyle } from './editor_text.js';
+import { WEATHER_DEFAULTS } from '../../object/weather_layers.js';
 
 const LAYER_TYPES = [
   { name: 'Tilemap', icon: 'tilemap', available: true },
-  { name: 'Background', icon: 'background' },
-  { name: 'Gradient', icon: 'gradient' },
+  { name: 'Background', icon: 'background', available: true },
+  { name: 'Gradient', icon: 'gradient', available: true },
   { name: 'Level time', icon: 'clock' },
-  { name: 'Snow', icon: 'snow' },
-  { name: 'Rain', icon: 'rain' },
-  { name: 'Thunderstorm', icon: 'thunderstorm' },
-  { name: 'Clouds', icon: 'clouds' },
+  { name: 'Snow', icon: 'snow', available: true },
+  { name: 'Rain', icon: 'rain', available: true },
+  { name: 'Thunderstorm', icon: 'thunderstorm', available: true },
+  { name: 'Clouds', icon: 'clouds', available: true },
   { name: 'Ghost particles', icon: 'ghostparticles' },
   { name: 'Custom particles', icon: 'particle' },
   { name: 'Custom particles file', icon: 'particle_file' },
@@ -100,16 +101,18 @@ export class EditorLayersWidget {
         this.graphics.fillRect(x, y, 32, 32);
       }
       const isTilemap = layer && this.sector.getTileMaps().includes(layer);
-      addIcon(x, layer ? (isTilemap ? (layer.solid ? 'tilemap' : 'tilemap_nonsolid') : 'background') : 'add');
+      const isGradient = layer && this.getGradients().includes(layer);
+      const isWeather = layer && this.getWeather().includes(layer);
+      addIcon(x, layer ? (isTilemap ? (layer.solid ? 'tilemap' : 'tilemap_nonsolid') : isGradient ? 'gradient' : isWeather ? layer.type : 'background') : 'add');
       if (layer && layer === this.selectedLayer) addIcon(x, 'selection');
-      if (layer) addText(x + 8, String(layer.depth ?? layer['z-pos'] ?? layer.zpos ?? 0), '#ffffff');
+      if (layer) addText(x + 8, String(this.layerDepth(layer)), '#ffffff');
     }
 
     if (!this.addMenuOpen && this.hovered >= 0 && this.hovered <= this.layers.length) {
       const layer = this.layers[this.hovered];
       const tilemapIndex = layer ? this.sector.getTileMaps().indexOf(layer) : -1;
       const tip = layer
-        ? `${layer.name || (tilemapIndex >= 0 ? 'Tilemap ' + (tilemapIndex + 1) : 'Background')}${layer.solid ? ' (solid)' : ''} (right-click for settings)`
+        ? `${layer.name || (tilemapIndex >= 0 ? 'Tilemap ' + (tilemapIndex + 1) : this.getGradients().includes(layer) ? 'Gradient' : this.getWeather().includes(layer) ? layer.type : 'Background')}${layer.solid ? ' (solid)' : ''} (right-click for settings)`
         : 'Add layer';
       const label = scene.add.text(8, y - 25, tip, supertuxTextStyle({
         fontSize: '13px', color: '#ffffff',
@@ -190,7 +193,8 @@ export class EditorLayersWidget {
     }
     const backgrounds = sector?.getBackgrounds?.() ?? sector?.getData?.()?.backgrounds;
     this.layers = sector ? [...sector.getTileMaps(), ...(Array.isArray(backgrounds)
-      ? backgrounds.filter(background => background && typeof background === 'object') : [])] : [];
+      ? backgrounds.filter(background => background && typeof background === 'object') : []),
+      ...this.getGradients(), ...this.getWeather()] : [];
     this.sortLayers();
     if (!this.layers.includes(this.selectedLayer)) {
       this.selectedLayer = sector?.getTileMaps().find(layer => layer.solid) || sector?.getTileMaps()[0] || null;
@@ -199,12 +203,51 @@ export class EditorLayersWidget {
   }
 
   sortLayers() {
-    this.layers.sort((a, b) => (a.depth ?? a['z-pos'] ?? a.zpos ?? 0) -
-      (b.depth ?? b['z-pos'] ?? b.zpos ?? 0));
+    this.layers.sort((a, b) => this.layerDepth(a) - this.layerDepth(b));
   }
 
-  addLayer() {
+  layerDepth(layer) {
+    return this.sector.getTileMaps().includes(layer)
+      ? (layer.depth ?? layer['z-pos'] ?? layer.zpos ?? 0)
+      : (layer['z-pos'] ?? layer.zpos ?? layer.depth ?? -300);
+  }
+
+  getGradients() {
+    const gradients = this.sector?.getGradients?.() ?? this.sector?.getData?.()?.gradients ?? [];
+    return Array.isArray(gradients) ? gradients.filter(layer => layer && typeof layer === 'object') : [];
+  }
+
+  getWeather() {
+    const layers = this.sector?.getData?.()?.weatherLayers ?? [];
+    return Array.isArray(layers) ? layers.filter(layer => layer && Object.hasOwn(WEATHER_DEFAULTS, layer.type)) : [];
+  }
+
+  addLayer(type = 'Tilemap') {
     if (!this.sector) return null;
+    const weatherType = type.toLowerCase();
+    if (Object.hasOwn(WEATHER_DEFAULTS, weatherType)) {
+      const data = this.sector.getData();
+      const layers = data.weatherLayers ?? (data.weatherLayers = []);
+      const layer = { type: weatherType, ...WEATHER_DEFAULTS[weatherType] };
+      layers.push(layer);
+      this.editorScene.recordLayerChange(layer, layers.length - 1, true, 'weatherLayers');
+      this.refresh();
+      this.editorScene.refreshVisualLayers?.();
+      return layer;
+    }
+    if (type !== 'Tilemap') {
+      const data = this.sector.getData();
+      const key = type === 'Gradient' ? 'gradients' : 'backgrounds';
+      const layers = data[key] ?? (data[key] = []);
+      const layer = type === 'Gradient'
+        ? { top_color: [0.5, 0.7, 1, 1], bottom_color: [1, 1, 1, 1], direction: 'vertical', 'z-pos': -300 }
+        : { image: './assets/images/backgrounds/antarctic/snow_panorama.png', speed: 0.5, 'z-pos': -300 };
+      layers.push(layer);
+      this.editorScene.recordLayerChange(layer, layers.length - 1, true, key);
+      this.refresh();
+      this.editorScene.refreshVisualLayers?.();
+      return layer;
+    }
     const template = this.sector.getTileMaps()[0].data;
     const layer = {
       data: template.map(row => row.map(() => 0)),
@@ -262,7 +305,7 @@ export class EditorLayersWidget {
       if (item >= 0) {
         if ((pointer.event?.button ?? 0) === 0 && LAYER_TYPES[item].available) {
           this.closeAddMenu();
-          this.addLayer();
+          this.addLayer(LAYER_TYPES[item].name);
         }
       } else {
         this.closeAddMenu();
@@ -279,7 +322,8 @@ export class EditorLayersWidget {
     if (button === 2 && layer) {
       const isTilemap = this.sector.getTileMaps().includes(layer);
       if (isTilemap) this.selectLayer(layer);
-      this.editorScene.layerSettings.open(layer, isTilemap ? 'tilemap' : 'background');
+      this.editorScene.layerSettings.open(layer, isTilemap ? 'tilemap' :
+        this.getGradients().includes(layer) ? 'gradient' : this.getWeather().includes(layer) ? 'weather' : 'background');
     } else if (button === 0) {
       if (index === this.layers.length) {
         this.addMenuOpen = true;

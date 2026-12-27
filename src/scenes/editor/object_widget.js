@@ -1,10 +1,14 @@
 import { supertuxTextStyle } from './editor_text.js';
+import { creaturePreviews, parseSpriteAction } from './creature_previews.js';
 
 export class EditorObjectWidget {
   constructor(scene) {
     this.scene = scene;
     this.entries = [];
     this.visuals = new Map();
+    this.previews = new Map();
+    this.pendingFrames = new Set();
+    this.failedFrames = new Set();
   }
 
   setup() {
@@ -41,10 +45,68 @@ export class EditorObjectWidget {
     for (const entry of this.entries) {
       const name = normalize(entry.name);
       entry.icon = icons.get(name === 'iceblock' ? 'mriceblock' : name);
+      if (entry.kind === 'creatures' && entry.icon) {
+        entry.preview = this.getCreaturePreview(entry.icon.id, entry.object.direction);
+      }
     }
+    this.loadCreatureFrames();
     this.render();
     const tiles = this.entries.map(entry => entry.icon).filter(Boolean);
     if (tiles.length) this.scene.toolboxWidget.loadObjectPreviews({ tiles });
+  }
+
+  getCreaturePreview(id, direction) {
+    const config = creaturePreviews[id];
+    if (!config) return null;
+    const [path, defaultAction] = config;
+    const cacheKey = `${id}:${direction === 'right' ? 'right' : 'left'}`;
+    if (this.previews.has(cacheKey)) return this.previews.get(cacheKey);
+    const source = this.scene.cache.text.get(`editor-sprite:${path}`);
+    const rightAction = defaultAction.replace('left', 'right');
+    const action = direction === 'right' && rightAction !== defaultAction &&
+      source?.includes(`(name "${rightAction}")`) ? rightAction : defaultAction;
+    try {
+      const sprite = parseSpriteAction(source, action);
+      const base = `http://editor.invalid/assets/images/creatures/${path}.sprite`;
+      const frames = sprite.images.map(image => {
+        const url = new URL(image, base);
+        const assetPath = `.${url.pathname}`;
+        return { key: `editor-creature:${assetPath}`, path: assetPath };
+      });
+      const preview = { ...sprite, frames, key: `editor-creature-animation:${path}:${action}` };
+      this.previews.set(cacheKey, preview);
+      return preview;
+    } catch (error) {
+      console.error(`Unable to load editor creature sprite ${path}:`, error);
+      this.previews.set(cacheKey, null);
+      return null;
+    }
+  }
+
+  loadCreatureFrames() {
+    const scene = this.scene;
+    const pending = [];
+    for (const entry of this.entries) {
+      for (const frame of entry.preview?.frames || []) {
+        if (scene.textures.exists(frame.key) || this.pendingFrames.has(frame.key) ||
+            this.failedFrames.has(frame.key)) continue;
+        this.pendingFrames.add(frame.key);
+        pending.push(frame);
+        scene.load.image(frame.key, frame.path);
+      }
+    }
+    if (!pending.length) return;
+    scene.load.once('complete', () => {
+      for (const frame of pending) {
+        this.pendingFrames.delete(frame.key);
+        if (!scene.textures.exists(frame.key)) {
+          this.failedFrames.add(frame.key);
+          console.error('Unable to load editor creature frame:', frame.path);
+        }
+      }
+      this.render();
+    });
+    if (!scene.load.isLoading()) scene.load.start();
   }
 
   render() {
@@ -54,11 +116,27 @@ export class EditorObjectWidget {
       if (entry.kind === 'spawn') continue;
       const marker = this.scene.add.rectangle(0, 0, 32, 32, 0x273b50, 0.9)
         .setOrigin(0).setStrokeStyle(1, 0xb7cde0);
-      const icon = entry.icon?.key && this.scene.textures.exists(entry.icon.key)
-        ? this.scene.add.image(0, 0, entry.icon.key).setOrigin(0).setDisplaySize(32, 32)
-        : this.scene.add.text(2, 8, entry.name.slice(0, 4), supertuxTextStyle({
-          fontSize: '11px', color: '#ffffff'
-        }));
+      const preview = entry.preview;
+      let icon;
+      if (preview && preview.frames.every(frame => this.scene.textures.exists(frame.key))) {
+        if (!this.scene.anims.exists(preview.key)) {
+          this.scene.anims.create({
+            key: preview.key,
+            frames: preview.frames.map(frame => ({ key: frame.key })),
+            frameRate: preview.fps,
+            repeat: -1
+          });
+        }
+        icon = this.scene.add.sprite(-preview.offsetX, -preview.offsetY, preview.frames[0].key)
+          .setOrigin(0).setFlipX(preview.flipX).setFlipY(preview.flipY);
+        icon.play(preview.key);
+      } else {
+        icon = entry.icon?.key && this.scene.textures.exists(entry.icon.key)
+          ? this.scene.add.image(0, 0, entry.icon.key).setOrigin(0).setDisplaySize(32, 32)
+          : this.scene.add.text(2, 8, entry.name.slice(0, 4), supertuxTextStyle({
+            fontSize: '11px', color: '#ffffff'
+          }));
+      }
       const label = this.scene.add.text(0, -14, entry.name, supertuxTextStyle({
         fontSize: '11px', color: '#ffffff', backgroundColor: '#273b50'
       }));

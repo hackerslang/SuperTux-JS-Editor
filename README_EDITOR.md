@@ -126,7 +126,17 @@ in-place overwrite; autosaving is not available.
 On startup, the editor shows the blank sector's grid and player spawn.
 The layout uses the supplied SuperTux editor icons: a toolbar at the top,
 a tile palette on the right, and a layer bar along the bottom. New sectors
-show a snowy background; loaded sectors do not yet render their own backgrounds.
+show a snowy background until background or gradient layers are added. Loaded
+sector backgrounds and gradients are rendered in the editor.
+
+Snow, rain, thunderstorm, and cloud layers can be added from the layer bar.
+Right-click a weather layer to change its settings or delete it; changes support
+undo and redo. Save exports them in the sector JSON's `weatherLayers` array, for
+example `{"type":"rain","enabled":true,"z-pos":100,"intensity":1,"angle":45,"speed":1}`.
+The editor and gameplay render the same weather, with viewport-wrapped
+particles and lightning flashes. This Phaser adaptation uses SuperTux's particle
+assets and behavior as a reference; rain collision/splashes, thunder audio,
+lightning tile electrification, and SuperTux scripts are not simulated.
 The project cursor shows hover and click states and the current tile-tool icon;
 it remains visible while editing.
 Use the mouse wheel to pan vertically, Shift+wheel to pan horizontally, and
@@ -137,7 +147,7 @@ translucent preview over the editable grid. Tiles in the palette are highlighted
 on hover and selection. The bottom bar lists tilemaps in depth order:
 click a numbered layer to select it, click `+` to choose a layer type, and
 scroll over the bar to reach more layers. The menu lists SuperTux's layer
-types, but only Tilemap can currently be added; the other choices are marked
+types. Tilemap, Background and Gradient can be added; the other choices are marked
 unavailable. Delete removes a
 selected tilemap (but not the last one). Right-click a tilemap to edit its name,
 integer Z-position, solidity, size, resize offsets, alpha and RGBA tint.
@@ -146,8 +156,20 @@ offsets shift tiles in tile units; resizing is limited to 1,000,000 tiles per
 layer. Speed, draw target (`normal` or `lightmap`), path reference, starting
 node and running are saved as metadata only and are not simulated in this
 editor. Path creation and editing are not supported. Settings changes can be
-undone and redone. Background
-entries show their image and Z-position in a read-only menu. Other object types
+undone and redone. Right-click a background or gradient to edit or delete it.
+Background settings include image paths, alignment, fill, parallax, scrolling,
+offsets and RGBA colour. Choose a bundled background from the paged
+dropdown or enter a custom image path. Surface presets use their base image;
+surface effects are not simulated. Gradients have RGBA colours and viewport or
+whole-sector directions. Enter RGBA as four comma-separated numbers from 0 to
+1. Images must be accessible at their paths from the editor server. Draw target
+and blend mode are saved as metadata only; lightmap and blend effects are not
+simulated. The editor saves its sector JSON, not native SuperTux level files.
+The layer behaviour follows SuperTux's
+[`Background`](https://github.com/SuperTux/supertux/blob/master/src/object/background.cpp)
+and [`Gradient`](https://github.com/SuperTux/supertux/blob/master/src/object/gradient.cpp)
+objects.
+Other object types
 are not shown in the bar, and layer visibility controls are not implemented.
 The selected tilemap is available through `layersWidget.getSelectedTilemap()`.
 The right-hand toolbox displays the SuperTux tile groups from
@@ -171,6 +193,17 @@ selector; choose a group, or dismiss it with Cancel or Escape. The arrow
 keys, Enter, and mouse wheel also work in the selector. The object groups
 come from `assets/images/editor/objects.stoi`; unavailable object preview
 images are shown as text.
+Use **Toggle tile / object mode** in the toolbar to switch between the last
+tile and object groups. Tile mode restores the current tile brush; object mode
+selects the tool for moving existing objects. Choose an object in the palette,
+then click the sector grid to place copies; choose the arrow tool to move
+objects again. Tile-only tools are disabled while in object mode.
+Enemies and bosses are saved in `creatures`; other catalog entries are saved in
+`objects`, using tile coordinates. Placement supports undo and redo. The Phaser
+game only implements some catalog entries: snowball, flying snowball, iceblock,
+jumpy, and spiky are supported among newly placeable creatures. Bosses and
+most other catalog entries are saved and visible in the editor but are not
+implemented in gameplay; unsupported entries produce a console warning.
 Use Draw to paint a selection, Erase to clear a tile, Box to fill a rectangle,
 Fill to fill a connected region, or Replace to replace matching tiles across
 the selected layer. Dragging a Draw stroke paints continuously. The palette's
@@ -179,13 +212,17 @@ drawing modes. Special string values and unmapped tile IDs are shown as text.
 Use **Select or move objects** in the top toolbar to select and drag the player
 spawn and existing `objects` and `creatures` entries with numeric positions.
 Positions are moved at pixel precision; Escape cancels a drag or clears the
-selection. Undo and Redo support object movement. Known objects use catalog
-icons; others appear as labeled markers. Object placement, deletion and editing
-other kinds of sector data are not yet available. Object markers use 32-by-32
+selection. Undo and Redo support object movement. Enemies and bosses use their
+bundled SuperTux sprite actions at their native size and hitbox offset; actions
+with multiple frames animate in place. Static actions remain static, and missing
+sprite assets fall back to catalog icons or labeled markers. Other known objects
+use catalog icons. Deletion and editing other kinds of
+sector data are not yet available. Object markers use 32-by-32
 selection bounds rather than the objects' gameplay collision bounds.
 The toolbar's Grid button cycles 32, 16, 8, 4 pixels and off; it changes
 the display only, not snapping. Undo and Redo support tile strokes and
-adding or deleting tilemap layers and editing their settings; history resets when a sector changes.
+adding or deleting tilemap, background and gradient layers and editing their
+settings; history resets when a sector changes.
 Other object editing and playable testing remain disabled.
 On a narrow window, scroll over the toolbar to reach the other buttons.
 Run the tests with
@@ -240,12 +277,12 @@ Run the tests with
 
 #### EditorToolboxWidget (`editor/toolbox_widget.js`)
 - Scrollable Phaser palette with tileset groups and rectangular tile selection
-- Tile drawing modes, eraser, and browsable object groups; object placement remains unavailable
+- Tile drawing modes, eraser, and object placement from catalog groups
 
 #### EditorLayersWidget (`editor/layers_widget.js`)
 - Phaser layer selector with add and scroll controls
 - Selects sector tilemap data; prefers a solid tilemap by default
-- Right-click tilemaps for settings or backgrounds for read-only information
+- Right-click tilemaps, backgrounds or gradients for settings
 - Other object-layer menus and visibility controls are not yet available
 
 #### EditorOverlayWidget (`editor/overlay_widget.js`)
@@ -319,7 +356,7 @@ this.scene.start('EditorScene');
 ## ⚠️ What Needs Implementation
 
 ### High Priority
-1. Object placement and editing
+1. Further object editing and gameplay support
 2. Layer visibility UI and additional object-layer menus (EditorLayersWidget)
 3. Object dragging (EditorOverlayWidget)
 4. Implement the features behind the disabled toolbar buttons
@@ -483,7 +520,7 @@ This implementation is based on SuperTux editor code:
 
 The editor provides a SuperTux-inspired workspace, tile tools, palette, layer
 controls, camera controls, and project sector JSON import/export. Object
-editing, loaded-sector backgrounds and playable testing remain unfinished.
+editing and playable testing remain unfinished.
 
 ---
 

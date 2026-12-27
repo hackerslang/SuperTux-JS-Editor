@@ -227,7 +227,7 @@ export class EditorToolboxWidget {
       this.items.push(item);
     };
     this.graphics.fillStyle(0xffffff, 0.3);
-    this.graphics.fillRect(x, this.top, this.panelWidth, 32);
+    this.graphics.fillRect(x, this.top + (this.inputType === 'OBJECT' ? 32 : 0), this.panelWidth, 32);
     text(x + 4, this.top + 10, '<', '#283747');
     text(x + 17, this.top + 10, tileGroup ? tileGroup.name.slice(0, 7) : this.status.slice(0, 7), '#283747');
     text(x + 79, this.top + 10, 'Tiles', '#283747');
@@ -242,7 +242,7 @@ export class EditorToolboxWidget {
     }
     for (const [slot, icon] of [[0, 'rubber'], [1, `select-mode${modeIndex}`], [3, 'arrow']]) {
       const item = scene.add.image(x + slot * 32, this.top + 64, `editor:${icon}`).setOrigin(0);
-      item.setAlpha(1);
+      item.setAlpha(this.inputType === 'OBJECT' && slot !== 3 ? 0.35 : 1);
       this.container.add(item);
       this.items.push(item);
     }
@@ -258,7 +258,7 @@ export class EditorToolboxWidget {
         if (!tile) continue;
         const px = x + col * this.cellSize;
         const py = this.paletteTop + row * this.cellSize;
-        const selected = this.inputType === 'OBJECT' ? this.selectedObject === tile.id :
+        const selected = this.inputType === 'OBJECT' ? scene.activeTool === 'OBJECT' && this.selectedObject === tile.id :
           this.dragStart && this.selectionEnd &&
           col >= Math.min(this.dragStart.col, this.selectionEnd.col) &&
           col <= Math.max(this.dragStart.col, this.selectionEnd.col) &&
@@ -283,7 +283,7 @@ export class EditorToolboxWidget {
     if (this.inputType === 'OBJECT') {
       const hovered = group.tiles[this.hovered];
       if (hovered) text(x + 2, this.height - 34, hovered.id.slice(0, 20), '#283747', '#e6e6ff');
-      text(x + 2, this.height - 18, 'Placement unavailable', '#7a2222', '#e6e6ff');
+      text(x + 2, this.height - 18, scene.activeTool === 'OBJECT' ? 'Place: limited' : 'Select an object', '#283747', '#e6e6ff');
     }
     if (maxRow > 0) {
       const trackHeight = this.height - this.paletteTop;
@@ -300,16 +300,36 @@ export class EditorToolboxWidget {
 
   getTiles() { return this.selectedTiles; }
   getObject() { return this.selectedObject; }
+  getObjectPlacement() {
+    const group = this.objectGroups[this.selectedObjectGroup];
+    return group?.tiles.some(tile => tile.id === this.selectedObject)
+      ? { name: this.selectedObject, collection: group.collection } : null;
+  }
   getInputType() { return this.inputType; }
   getTileSelectMode() { return this.selectMode; }
   getTileMoveMode() { return this.moveMode; }
   hasActiveObjectTip() { return false; }
+
+  setInputType(type) {
+    if (!['TILE', 'OBJECT'].includes(type)) throw new RangeError('Invalid palette mode');
+    if (this.inputType === type) return;
+    this.inputType = type;
+    this.scrollRow = 0;
+    this.dragging = false;
+    this.scrollDragging = false;
+    this.hovered = -1;
+    if (type === 'OBJECT' && this.objectGroups[this.selectedObjectGroup]) {
+      this.loadObjectPreviews(this.objectGroups[this.selectedObjectGroup]);
+    }
+    this.draw();
+  }
 
   selectTileGroup(id) {
     if (!Number.isInteger(id) || id < 0 || id >= this.groups.length) {
       throw new RangeError('Invalid tile group');
     }
 
+    const changedMode = this.inputType !== 'TILE';
     this.selectedTileGroup = id;
     this.inputType = 'TILE';
     this.scrollRow = 0;
@@ -323,12 +343,14 @@ export class EditorToolboxWidget {
     this.hovered = -1;
     if (this.catalogMode) this.loadTileGroupTextures(this.groups[id]);
     this.draw();
+    if (changedMode) this.editorScene.onPaletteModeChange?.('TILE');
   }
 
   selectObjectGroup(id) {
     if (!Number.isInteger(id) || id < 0 || id >= this.objectGroups.length) {
       throw new RangeError('Invalid object group');
     }
+    const changedMode = this.inputType !== 'OBJECT';
     this.selectedObjectGroup = id;
     this.inputType = 'OBJECT';
     this.selectedObject = null;
@@ -340,6 +362,7 @@ export class EditorToolboxWidget {
     this.hovered = -1;
     this.loadObjectPreviews(this.objectGroups[id]);
     this.draw();
+    if (changedMode || this.editorScene.activeTool === 'OBJECT') this.editorScene.onPaletteModeChange?.('OBJECT');
   }
 
   loadObjectPreviews(group) {
@@ -474,6 +497,7 @@ export class EditorToolboxWidget {
     } else if (pointer.y < this.top + 64) {
       this.editorScene.groupMenu.open('objects', this.objectGroups, this.selectedObjectGroup);
     } else if (pointer.y >= this.top + 64 && pointer.y < this.paletteTop && (x < 64 || x >= 96)) {
+      if (this.inputType === 'OBJECT' && x < 64) return true;
       if (x < 32) this.editorScene.setTileTool('ERASE');
       else if (x >= 96) this.editorScene.setSelectTool();
       else {
@@ -490,6 +514,7 @@ export class EditorToolboxWidget {
       if (cell && group && group.tiles[cell.row * 4 + cell.col]) {
         if (this.inputType === 'OBJECT') {
           this.selectedObject = group.tiles[cell.row * 4 + cell.col].id;
+          this.editorScene.setObjectTool();
         } else {
           if (this.editorScene.activeTool === 'SELECT') this.editorScene.setTileTool('DRAW');
           this.dragStart = cell;

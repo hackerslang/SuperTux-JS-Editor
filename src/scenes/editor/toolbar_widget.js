@@ -26,7 +26,8 @@ export class EditorToolbarWidget {
     this.addButton('test', 'Test', null, () => false, 'Test level');
     this.addButton('save', 'Save', () => scene.saveLevel(), () => !!scene.levelLoaded, 'Save sector JSON');
     this.addButton('open', 'Open', () => scene.openLevelFile(), () => true, 'Open sector JSON');
-    this.addButton('mode', 'Mode', null, () => false, 'Toggle tile / object mode');
+    this.addButton('mode', 'Mode', () => scene.toggleTileObjectMode(),
+      () => !!scene.levelLoaded && !!scene.toolboxWidget, 'Toggle tile / object mode');
     this.addButton('select', 'Select', () => scene.setSelectTool(), () => !!scene.levelLoaded,
       'Select or move objects');
     for (const [name, label, tip] of [
@@ -37,7 +38,7 @@ export class EditorToolbarWidget {
       ['replace', 'Replace', 'Replace tiles']
     ]) {
       this.addButton(name, label, () => scene.setTileTool(name.toUpperCase()),
-        () => !!scene.levelLoaded, tip);
+        () => !!scene.levelLoaded && scene.toolboxWidget?.inputType !== 'OBJECT', tip);
     }
   }
 
@@ -104,6 +105,8 @@ export class EditorToolbarWidget {
       let tip = button.tip;
       if (button.name === 'grid') {
         tip += scene.gridSize ? ` (${scene.gridSize}px)` : ' (off)';
+      } else if (button.name === 'mode' && button.isEnabled()) {
+        tip += scene.toolboxWidget.inputType === 'OBJECT' ? ' (objects)' : ' (tiles)';
       } else if (!button.isEnabled()) {
         tip += button.onClick ? ' (nothing to do)' : ' (not available yet)';
       }
