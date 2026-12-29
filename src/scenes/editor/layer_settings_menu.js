@@ -1,6 +1,7 @@
 import { IntegerTextBox } from '../../object/ui/widgets/integer_textbox.js';
 import { fallBackBackgrounds } from '../../object/background.js';
-import { supertuxTextStyle, SUPERTUX_TEXT_SHADOW_CSS } from './editor_text.js';
+import { supertuxTextStyle, supertuxTitleStyle, SUPERTUX_TEXT_SHADOW_CSS } from './editor_text.js';
+import { drawPopupFrame } from './popup_frame.js';
 import { WEATHER_DEFAULTS, WEATHER_FIELDS } from '../../object/weather_layers.js';
 
 export class LayerSettingsMenu {
@@ -54,9 +55,13 @@ export class LayerSettingsMenu {
     }));
 
     add(scene.add.rectangle(x, y, this.width, this.height, 0x000000, 0.6));
-    add(scene.add.rectangle(x, y, 700, 440, 0x1d3043, 0.98).setStrokeStyle(2, 0xb7cde0));
+    const frame = add(scene.add.graphics());
+    drawPopupFrame(frame, x - 350, y - 220, 700, 440);
+    const title = type === 'tilemap' ? 'Tilemap settings' :
+      type === 'weather' ? `${object.type[0].toUpperCase() + object.type.slice(1)} settings` :
+      type === 'gradient' ? 'Gradient settings' : 'Background settings';
+    add(scene.add.text(x, y - 194, title, supertuxTitleStyle()).setOrigin(0.5));
     if (type === 'tilemap') {
-      label(-330, -204, 'Tilemap settings', '20px');
       this.inputs = {};
       const field = (column, row, key, title, value) => {
         const left = column ? 10 : -330;
@@ -138,7 +143,6 @@ export class LayerSettingsMenu {
       label(-330, 165, '* Saved only; not simulated in this editor', '13px');
     } else if (type === 'weather') {
       const config = { ...WEATHER_DEFAULTS[object.type], ...object };
-      label(-330, -204, `${object.type[0].toUpperCase() + object.type.slice(1)} settings`, '20px');
       this.inputs = {};
       const fields = [['z-pos', 'Z-pos'], ...WEATHER_FIELDS[object.type]];
       fields.forEach(([key, title], row) => {
@@ -150,7 +154,6 @@ export class LayerSettingsMenu {
       this.runningInput = checkbox(254, -160, object.type === 'thunderstorm' ? config.running : config.enabled);
       label(-330, 100, 'Rain intensity: 0-5; clouds: 0-500; fog: 0-100%', '13px');
     } else {
-      label(-330, -204, type === 'gradient' ? 'Gradient settings' : 'Background settings', '20px');
       this.inputs = {};
       const field = (column, row, key, title, value) => {
         const left = column ? 10 : -330;

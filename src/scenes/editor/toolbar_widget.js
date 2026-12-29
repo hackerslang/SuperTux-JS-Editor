@@ -30,8 +30,11 @@ export class EditorToolbarWidget {
       () => !!scene.levelLoaded && !!scene.toolboxWidget, 'Toggle tile / object mode');
     this.addButton('select', 'Select', () => scene.setSelectTool(), () => !!scene.levelLoaded,
       'Select or move objects');
+    this.addButton('erase', 'Erase', () => {
+      if (scene.toolboxWidget.inputType === 'OBJECT') scene.setObjectEraseTool();
+      else scene.setTileTool('ERASE');
+    }, () => !!scene.levelLoaded && !!scene.toolboxWidget, 'Erase tiles or objects');
     for (const [name, label, tip] of [
-      ['erase', 'Erase', 'Erase tiles or objects'],
       ['draw', 'Draw', 'Draw tiles'],
       ['box', 'Box', 'Box draw'],
       ['fill', 'Fill', 'Fill tiles'],

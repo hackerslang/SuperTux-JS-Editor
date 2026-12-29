@@ -192,12 +192,16 @@ Click **Tiles** or **Objects** at the top right to open a centered group
 selector; choose a group, or dismiss it with Cancel or Escape. The arrow
 keys, Enter, and mouse wheel also work in the selector. The object groups
 come from `assets/images/editor/objects.stoi`; unavailable object preview
-images are shown as text.
+images are shown as text. Scroll over the object palette or drag its scrollbar
+to reach objects that do not fit on screen. The editor scales to fit the window.
 Use **Toggle tile / object mode** in the toolbar to switch between the last
 tile and object groups. Tile mode restores the current tile brush; object mode
 selects the tool for moving existing objects. Choose an object in the palette,
 then click the sector grid to place copies; choose the arrow tool to move
-objects again. Tile-only tools are disabled while in object mode.
+objects again. The eraser removes placed objects, and Delete removes a selected
+object; both support undo and redo. The player spawn cannot be erased.
+The path-node button is shown but unavailable until a compatible path format is supported.
+Tile-only tools are disabled while in object mode.
 Enemies and bosses are saved in `creatures`; other catalog entries are saved in
 `objects`, using tile coordinates. Placement supports undo and redo. The Phaser
 game only implements some catalog entries: snowball, flying snowball, iceblock,
@@ -216,8 +220,7 @@ selection. Undo and Redo support object movement. Enemies and bosses use their
 bundled SuperTux sprite actions at their native size and hitbox offset; actions
 with multiple frames animate in place. Static actions remain static, and missing
 sprite assets fall back to catalog icons or labeled markers. Other known objects
-use catalog icons. Deletion and editing other kinds of
-sector data are not yet available. Object markers use 32-by-32
+use catalog icons. Editing other kinds of sector data is not yet available. Object markers use 32-by-32
 selection bounds rather than the objects' gameplay collision bounds.
 The toolbar's Grid button cycles 32, 16, 8, 4 pixels and off; it changes
 the display only, not snapping. Undo and Redo support tile strokes and

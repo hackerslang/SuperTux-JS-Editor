@@ -7,6 +7,7 @@ export class EditorOverlayWidget {
     this.showDraggables = true;
     this.stroke = null;
     this.objectDrag = null;
+    this.erasingObjects = false;
   }
 
   update() {}
@@ -29,6 +30,11 @@ export class EditorOverlayWidget {
   onPointerDown(pointer) {
     if (pointer.event && pointer.event.button !== 0) return;
     const scene = this.editorScene;
+    if (scene.activeTool === 'OBJECT_ERASE') {
+      this.erasingObjects = true;
+      this.eraseObject(pointer);
+      return;
+    }
     if (scene.activeTool === 'OBJECT') {
       const world = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
       if (world.x < 0 || world.y < 0 ||
@@ -76,6 +82,12 @@ export class EditorOverlayWidget {
   }
 
   onPointerMove(pointer) {
+    if (this.erasingObjects) {
+      const scene = this.editorScene;
+      if (!scene.toolboxWidget.contains(pointer) && !scene.toolbarWidget.contains(pointer) &&
+          !scene.layersWidget.contains(pointer)) this.eraseObject(pointer);
+      return;
+    }
     if (this.objectDrag) {
       const { entry, before, start, sector } = this.objectDrag;
       const scene = this.editorScene;
@@ -115,6 +127,10 @@ export class EditorOverlayWidget {
   }
 
   onPointerUp() {
+    if (this.erasingObjects) {
+      this.erasingObjects = false;
+      return true;
+    }
     if (this.objectDrag) {
       const { entry, before, sector } = this.objectDrag;
       this.objectDrag = null;
@@ -160,6 +176,12 @@ export class EditorOverlayWidget {
     entry.position.y = before.y;
     if (before.realY !== undefined) entry.position.realY = before.realY;
     scene.objectWidget.updatePosition(entry);
+  }
+
+  eraseObject(pointer) {
+    const scene = this.editorScene;
+    const entry = scene.objectWidget.at(scene.cameras.main.getWorldPoint(pointer.x, pointer.y));
+    if (entry) scene.deleteObjectEntry(entry);
   }
 
   pattern(x, y) {

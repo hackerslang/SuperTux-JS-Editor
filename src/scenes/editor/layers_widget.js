@@ -2,7 +2,8 @@
  * Bottom layer selector, adapted from SuperTux's EditorLayersWidget.
  * Sector tilemaps are data objects rather than Phaser game objects.
  */
-import { supertuxTextStyle } from './editor_text.js';
+import { supertuxTextStyle, supertuxTitleStyle } from './editor_text.js';
+import { drawPopupFrame } from './popup_frame.js';
 import { WEATHER_DEFAULTS } from '../../object/weather_layers.js';
 
 const LAYER_TYPES = [
@@ -141,15 +142,15 @@ export class EditorLayersWidget {
   drawAddMenu() {
     const { x, y, width, height, rows, rowHeight, headerHeight } = this.addMenuLayout();
     this.addMenuFirst = Math.min(this.addMenuFirst, LAYER_TYPES.length - rows);
-    this.graphics.fillStyle(0x1d3043, 0.98);
-    this.graphics.fillRect(x, y, width, height);
-    const addText = (px, py, value, color) => {
+    drawPopupFrame(this.graphics, x, y, width, height);
+    const addText = (px, py, value, color, title = false) => {
       const text = this.editorScene.add.text(px, py, value,
-        supertuxTextStyle({ fontSize: '13px', color }));
+        title ? supertuxTitleStyle({ fontSize: '16px', padding: { x: 2, y: 2 } }) :
+          supertuxTextStyle({ fontSize: '13px', color }));
       this.container.add(text);
       this.labels.push(text);
     };
-    addText(x + 8, y + 5, rows < LAYER_TYPES.length ? 'Add layer (scroll)' : 'Add layer', '#ffffff');
+    addText(x + 8, y, rows < LAYER_TYPES.length ? 'Add layer (scroll)' : 'Add layer', '#ffffff', true);
     addText(x + 8, y + 23, 'Grey = unavailable', '#9daab7');
     for (let row = 0; row < rows; row++) {
       const index = this.addMenuFirst + row;
@@ -157,7 +158,7 @@ export class EditorLayersWidget {
       const top = y + headerHeight + row * rowHeight;
       if (index === this.addMenuHovered) {
         this.graphics.fillStyle(0xffffff, 0.2);
-        this.graphics.fillRect(x, top, width, rowHeight);
+        this.graphics.fillRect(x + 2, top, Math.max(0, width - 4), Math.min(rowHeight, y + height - top - 2));
       }
       const icon = this.editorScene.add.image(x + 4, top + 2, `editor:${option.icon}`)
         .setOrigin(0).setDisplaySize(24, 24).setAlpha(option.available ? 1 : 0.45);

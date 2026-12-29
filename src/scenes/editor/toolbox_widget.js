@@ -26,6 +26,8 @@ export class EditorToolboxWidget {
     this.scrollDragging = false;
     this.selectionEnd = null;
     this.hovered = -1;
+    this.hoveredHeader = null;
+    this.hoveredHeader = null;
     this.revision = 0;
     this.pendingObjectPreviews = new Set();
     this.pendingTileTextures = new Set();
@@ -196,8 +198,10 @@ export class EditorToolboxWidget {
   }
 
   getVisibleRows() {
-    return Math.max(0, Math.floor((this.height - this.paletteTop) / this.cellSize));
+    return Math.max(0, Math.floor((this.height - this.paletteTop) / this.getCellSize()));
   }
+
+  getCellSize() { return this.inputType === 'OBJECT' ? 30 : this.cellSize; }
 
   draw() {
     if (!this.container) return;
@@ -225,24 +229,34 @@ export class EditorToolboxWidget {
         supertuxTextStyle({ fontSize: '12px', color, backgroundColor }));
       this.container.add(item);
       this.items.push(item);
+      return item;
     };
+    const selectedHeaderRow = this.inputType === 'OBJECT' ? 1 : 0;
     this.graphics.fillStyle(0xffffff, 0.3);
-    this.graphics.fillRect(x, this.top + (this.inputType === 'OBJECT' ? 32 : 0), this.panelWidth, 32);
+    this.graphics.fillRect(x, this.top + selectedHeaderRow * 32, this.panelWidth, 32);
+    if (this.hoveredHeader === 'tiles') {
+      this.graphics.fillStyle(0xffffff, 0.4);
+      this.graphics.fillRect(x, this.top, this.panelWidth, 32);
+    } else if (this.hoveredHeader === 'objects') {
+      this.graphics.fillStyle(0xffffff, 0.4);
+      this.graphics.fillRect(x, this.top + 32, this.panelWidth, 32);
+    }
     text(x + 4, this.top + 10, '<', '#283747');
-    text(x + 17, this.top + 10, tileGroup ? tileGroup.name.slice(0, 7) : this.status.slice(0, 7), '#283747');
-    text(x + 79, this.top + 10, 'Tiles', '#283747');
+    text(x + 40, this.top + 10, 'Tiles', '#283747');
     text(x + 115, this.top + 10, '>', '#283747');
-    text(x + 4, this.top + 42, objectGroup ? objectGroup.name.slice(0, 10) : 'Unavailable', '#283747');
-    text(x + 79, this.top + 42, 'Objects', '#283747');
+    text(x + 40, this.top + 42, 'Objects', '#283747');
     const modes = ['DRAW', 'BOX', 'FILL', 'REPLACE'];
     const modeIndex = Math.max(0, modes.indexOf(this.selectMode));
-    if (scene.activeTool === 'SELECT') {
+    if (scene.activeTool === 'SELECT' || scene.activeTool === 'OBJECT_ERASE') {
       this.graphics.fillStyle(0xffffff, 0.3);
-      this.graphics.fillRect(x + 96, this.top + 64, 32, 32);
+      this.graphics.fillRect(x + (scene.activeTool === 'SELECT' ? 96 : 0), this.top + 64, 32, 32);
     }
-    for (const [slot, icon] of [[0, 'rubber'], [1, `select-mode${modeIndex}`], [3, 'arrow']]) {
+    const tools = this.inputType === 'OBJECT'
+      ? [[0, 'rubber'], [1, 'path_node'], [3, 'arrow']]
+      : [[0, 'rubber'], [1, `select-mode${modeIndex}`], [3, 'arrow']];
+    for (const [slot, icon] of tools) {
       const item = scene.add.image(x + slot * 32, this.top + 64, `editor:${icon}`).setOrigin(0);
-      item.setAlpha(this.inputType === 'OBJECT' && slot !== 3 ? 0.35 : 1);
+      item.setAlpha(this.inputType === 'OBJECT' && slot === 1 ? 0.35 : 1);
       this.container.add(item);
       this.items.push(item);
     }
@@ -251,13 +265,14 @@ export class EditorToolboxWidget {
     }
 
     if (!group) return;
+    const cellSize = this.getCellSize();
     for (let row = 0; row < this.getVisibleRows(); row++) {
       for (let col = 0; col < 4; col++) {
         const index = (row + this.scrollRow) * 4 + col;
         const tile = group.tiles[index];
         if (!tile) continue;
-        const px = x + col * this.cellSize;
-        const py = this.paletteTop + row * this.cellSize;
+        const px = x + col * cellSize;
+        const py = this.paletteTop + row * cellSize;
         const selected = this.inputType === 'OBJECT' ? scene.activeTool === 'OBJECT' && this.selectedObject === tile.id :
           this.dragStart && this.selectionEnd &&
           col >= Math.min(this.dragStart.col, this.selectionEnd.col) &&
@@ -266,12 +281,12 @@ export class EditorToolboxWidget {
           row + this.scrollRow <= Math.max(this.dragStart.row, this.selectionEnd.row);
         if (selected || index === this.hovered) {
           this.highlight.fillStyle(selected ? 0x3366ff : 0xffffff, selected ? 0.6 : 0.4);
-          this.highlight.fillRect(px, py, 32, 32);
+          this.highlight.fillRect(px, py, cellSize, cellSize);
         }
         if (tile.key && scene.textures.exists(tile.key)) {
           this.prepareTileFrames([tile]);
           const item = scene.add.image(px, py, tile.key, tile.frame).setOrigin(0);
-          item.setDisplaySize(32, 32);
+          item.setDisplaySize(cellSize, cellSize);
           this.container.add(item);
           this.items.push(item);
         } else if (this.inputType === 'OBJECT') {
@@ -282,8 +297,10 @@ export class EditorToolboxWidget {
     this.container.bringToTop(this.highlight);
     if (this.inputType === 'OBJECT') {
       const hovered = group.tiles[this.hovered];
-      if (hovered) text(x + 2, this.height - 34, hovered.id.slice(0, 20), '#283747', '#e6e6ff');
-      text(x + 2, this.height - 18, scene.activeTool === 'OBJECT' ? 'Place: limited' : 'Select an object', '#283747', '#e6e6ff');
+      if (hovered) text(x - 4, this.height - 34, hovered.id.slice(0, 20), '#283747', '#e6e6ff').setOrigin(1, 0);
+      const status = scene.activeTool === 'OBJECT' ? 'Place: limited' :
+        scene.activeTool === 'OBJECT_ERASE' ? 'Erase objects' : 'Select an object';
+      text(x - 4, this.height - 18, status, '#283747', '#e6e6ff').setOrigin(1, 0);
     }
     if (maxRow > 0) {
       const trackHeight = this.height - this.paletteTop;
@@ -447,8 +464,9 @@ export class EditorToolboxWidget {
 
   getCell(pointer) {
     const x = Math.max(0, this.width - this.panelWidth);
-    const row = Math.floor((pointer.y - this.paletteTop) / this.cellSize);
-    const col = Math.floor((pointer.x - x) / this.cellSize);
+    const cellSize = this.getCellSize();
+    const row = Math.floor((pointer.y - this.paletteTop) / cellSize);
+    const col = Math.floor((pointer.x - x) / cellSize);
     if (!this.contains(pointer) || row < 0 || row >= this.getVisibleRows() || col < 0 || col >= 4) return null;
     return { row: row + this.scrollRow, col };
   }
@@ -475,6 +493,17 @@ export class EditorToolboxWidget {
       this.scrollToPointer(pointer);
       return;
     }
+    let hoveredHeader = null;
+    if (this.contains(pointer)) {
+      if (pointer.y >= this.top && pointer.y < this.top + 32) hoveredHeader = 'tiles';
+      else if (pointer.y >= this.top + 32 && pointer.y < this.top + 64) hoveredHeader = 'objects';
+    }
+    if (hoveredHeader !== this.hoveredHeader) {
+      this.hoveredHeader = hoveredHeader;
+      this.hovered = -1;
+      this.draw();
+      return;
+    }
     const cell = this.getCell(pointer);
     const group = this.getActiveGroup();
     const index = cell && group && group.tiles[cell.row * 4 + cell.col]
@@ -497,7 +526,11 @@ export class EditorToolboxWidget {
     } else if (pointer.y < this.top + 64) {
       this.editorScene.groupMenu.open('objects', this.objectGroups, this.selectedObjectGroup);
     } else if (pointer.y >= this.top + 64 && pointer.y < this.paletteTop && (x < 64 || x >= 96)) {
-      if (this.inputType === 'OBJECT' && x < 64) return true;
+      if (this.inputType === 'OBJECT' && x < 64) {
+        if (x < 32) this.editorScene.setObjectEraseTool();
+        else window.alert('Path editing is not available until a compatible path format is provided.');
+        return true;
+      }
       if (x < 32) this.editorScene.setTileTool('ERASE');
       else if (x >= 96) this.editorScene.setSelectTool();
       else {

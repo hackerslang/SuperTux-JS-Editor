@@ -47,7 +47,8 @@ export const GlobalGameConfig = {
         CANVAS_HEIGHT,
         CANVAS_WIDTH,
         parent: 'canvas',
-        mode: Phaser.Scale.NONE,
+        mode: Phaser.Scale.FIT,
+        autoCenter: Phaser.Scale.CENTER_BOTH,
         autoRound: true,
     },
     render: {

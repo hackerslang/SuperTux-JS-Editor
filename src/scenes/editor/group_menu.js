@@ -1,7 +1,8 @@
 /**
  * Centered group selector matching the SuperTux editor menus.
  */
-import { supertuxTextStyle } from './editor_text.js';
+import { supertuxTextStyle, supertuxTitleStyle } from './editor_text.js';
+import { drawPopupFrame } from './popup_frame.js';
 
 export class EditorGroupMenu {
   constructor(scene) {
@@ -71,8 +72,7 @@ export class EditorGroupMenu {
     const { x, y, width, height, rows } = this.layout();
     this.graphics.fillStyle(0x000000, 0.45);
     this.graphics.fillRect(0, 0, camera.width, camera.height);
-    this.graphics.fillStyle(0x1d3043, 0.96);
-    this.graphics.fillRect(x, y, width, height);
+    drawPopupFrame(this.graphics, x, y, width, height);
     this.graphics.fillStyle(0xb7cde0, 0.7);
     this.graphics.fillRect(x + 16, y + 50, width - 32, 1);
     const text = (px, py, value, style) => {
@@ -80,8 +80,11 @@ export class EditorGroupMenu {
       this.container.add(label);
       this.labels.push(label);
     };
+    const title = this.scene.add.text(x + width / 2, y + 25,
+      this.type === 'tiles' ? 'Tiles' : 'Objects', supertuxTitleStyle()).setOrigin(0.5);
+    this.container.add(title);
+    this.labels.push(title);
     const style = supertuxTextStyle({ fontSize: '18px', color: '#ffffff' });
-    text(x + 20, y + 15, this.type === 'tiles' ? 'Tiles' : 'Objects', style);
     for (let row = 0; row < rows; row++) {
       const index = this.firstVisible + row;
       const top = y + 58 + row * this.rowHeight;

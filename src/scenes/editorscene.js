@@ -134,7 +134,7 @@ export class EditorScene extends Phaser.Scene {
     this.load.text('editor:tile-info', './assets/images/tiles.json');
     for (const name of [
       'undo', 'redo', 'grid_button', 'play_button', 'save', 'toggle_tile_object_mode',
-      'arrow', 'rubber', 'select-mode0', 'select-mode1', 'select-mode2', 'select-mode3',
+      'arrow', 'rubber', 'path_node', 'select-mode0', 'select-mode1', 'select-mode2', 'select-mode3',
       'tilemap', 'tilemap_nonsolid', 'selection', 'add', 'spawnpoint', 'background',
       'gradient', 'clock', 'snow', 'rain', 'thunderstorm', 'clouds', 'ghostparticles',
       'particle', 'particle_file', 'textscroller', 'sound'
@@ -573,7 +573,8 @@ export class EditorScene extends Phaser.Scene {
       return;
     }
     this.cursorIcon.setPosition(pointer.x + 16, pointer.y - 32)
-      .setVisible(this.activeTool !== 'SELECT' && this.toolboxWidget.inputType === 'TILE');
+      .setVisible(this.activeTool === 'OBJECT_ERASE' ||
+        (this.activeTool !== 'SELECT' && this.toolboxWidget.inputType === 'TILE'));
 
     const toolbarButton = this.toolbarWidget.buttons[this.toolbarWidget.hovered];
     const toolbarAction = !!toolbarButton && toolbarButton.isEnabled();
@@ -582,7 +583,7 @@ export class EditorScene extends Phaser.Scene {
     const x = pointer.x - Math.max(0, toolbox.width - toolbox.panelWidth);
     const groupAction = toolbox.contains(pointer) && pointer.y < toolbox.top + 64;
     const toolAction = toolbox.contains(pointer) && pointer.y >= toolbox.top + 64 &&
-      pointer.y < toolbox.paletteTop && ((x < 64 && toolbox.inputType === 'TILE') || x >= 96);
+      pointer.y < toolbox.paletteTop && (x < 64 || x >= 96);
     const objectAction = this.activeTool === 'SELECT' && !toolbox.contains(pointer) &&
       !this.toolbarWidget.contains(pointer) && !this.layersWidget.contains(pointer) &&
       !!this.objectWidget.at(camera.getWorldPoint(pointer.x, pointer.y));
@@ -989,7 +990,9 @@ export class EditorScene extends Phaser.Scene {
         this.recordLayerChange(this.selectedObject, index, false);
         this.queueLayersRefresh();
       } else {
-        console.warn('Deleting sector objects is not available yet');
+        const entry = this.objectWidget?.find(this.selectedObject);
+        if (entry) this.deleteObjectEntry(entry);
+        else console.warn('Cannot delete the selected object');
         return;
       }
       this.deselectObject();
@@ -1132,6 +1135,18 @@ export class EditorScene extends Phaser.Scene {
     this.activeTool = 'OBJECT';
     this.deselectObject();
     this.clearTilePreview();
+    this.toolboxWidget.draw();
+    this.toolbarWidget.draw();
+    if (this.input.activePointer) this.updateEditorCursor(this.input.activePointer);
+  }
+
+  setObjectEraseTool() {
+    this.overlayWidget.onPointerUp();
+    this.penDown = false;
+    this.activeTool = 'OBJECT_ERASE';
+    this.deselectObject();
+    this.clearTilePreview();
+    this.cursorIcon.setTexture('editor:rubber');
     this.toolboxWidget.draw();
     this.toolbarWidget.draw();
     if (this.input.activePointer) this.updateEditorCursor(this.input.activePointer);
@@ -1406,6 +1421,29 @@ export class EditorScene extends Phaser.Scene {
     return object;
   }
 
+  deleteObjectEntry(entry) {
+    if (!this.objectWidget.contains(entry)) {
+      console.error('Cannot delete an object that is no longer in the sector');
+      return false;
+    }
+    if (!['objects', 'creatures'].includes(entry.kind)) {
+      console.warn('Cannot delete the player spawn');
+      return false;
+    }
+    const list = this.sector.getData()[entry.kind];
+    const index = list.indexOf(entry.object);
+    list.splice(index, 1);
+    if (this.selectedObject === entry.object) this.deselectObject();
+    this.undoStack.push({ type: 'object-delete', sector: this.sector, collection: entry.kind,
+      list, object: entry.object, index, createdCollection: false });
+    this.redoStack = [];
+    this.dirty = true;
+    this.editVersion++;
+    this.objectWidget.refresh();
+    this.toolbarWidget?.draw();
+    return true;
+  }
+
   applyObjectAdd(change, undo) {
     if (change.sector !== this.sector) {
       console.error('Cannot apply object placement to a different sector');
@@ -1500,6 +1538,7 @@ export class EditorScene extends Phaser.Scene {
       : change.type === 'layer-settings' ? this.applyLayerSettings(change, true)
         : change.type === 'visual-settings' ? this.applyVisualSettings(change, true)
         : change.type === 'object-add' ? this.applyObjectAdd(change, true)
+        : change.type === 'object-delete' ? this.applyObjectAdd(change, false)
         : change.type === 'object-move' ? this.applyObjectMove(change, true)
         : this.applyLayerChange(change, !change.added, !change.added))) return;
     this.undoStack.pop();
@@ -1517,6 +1556,7 @@ export class EditorScene extends Phaser.Scene {
       : change.type === 'layer-settings' ? this.applyLayerSettings(change, false)
         : change.type === 'visual-settings' ? this.applyVisualSettings(change, false)
         : change.type === 'object-add' ? this.applyObjectAdd(change, false)
+        : change.type === 'object-delete' ? this.applyObjectAdd(change, true)
         : change.type === 'object-move' ? this.applyObjectMove(change, false)
         : this.applyLayerChange(change, change.added, false))) return;
     this.redoStack.pop();
